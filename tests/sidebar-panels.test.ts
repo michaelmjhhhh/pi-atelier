@@ -53,6 +53,63 @@ describe("sidebar contribution protocol", () => {
 		}
 	});
 
+	it("keeps valid hex colors and gradients, ignoring invalid ones without losing rows", () => {
+		const registry = disposeAfterTest(createSidebarPanelRegistry());
+		registry.handleEvent(
+			registration("vendor", 1, {
+				id: "vendor:limits",
+				title: "Limits",
+				rows: [
+					{ text: "Claude", role: "accent", color: "#D97757" },
+					{ text: "plain", color: "red" },
+				],
+				keyValues: [
+					{
+						label: "5h",
+						value: "53%",
+						progress: 0.53,
+						labelColor: "#FFFFFF",
+						valueColor: "#ffbf00",
+						progressGradient: ["#00FF00", "#ffff00", "#ff0000"],
+					},
+					{ label: "7d", value: "1%", labelColor: "#fff", valueColor: 7, progressGradient: ["#00ff00"] },
+					{ label: "1mo", value: "9%", progressGradient: ["#00ff00", "nope"] },
+					{ label: "x", value: "y", progressGradient: Array.from({ length: 9 }, () => "#000000") },
+				],
+			}),
+		);
+		const panel = registry.get("vendor:limits");
+		expect(panel?.rows).toEqual([{ text: "Claude", role: "accent", color: "#d97757" }, { text: "plain" }]);
+		expect(panel?.keyValues).toEqual([
+			{
+				label: "5h",
+				value: "53%",
+				progress: 0.53,
+				labelColor: "#ffffff",
+				valueColor: "#ffbf00",
+				progressGradient: ["#00ff00", "#ffff00", "#ff0000"],
+			},
+			{ label: "7d", value: "1%" },
+			{ label: "1mo", value: "9%" },
+			{ label: "x", value: "y" },
+		]);
+	});
+
+	it("detects color-only changes on plain rows", () => {
+		const { events } = eventTransport();
+		const panel = (color: string) => ({
+			id: "vendor:limits" as const,
+			title: "Limits",
+			rows: [{ text: "Claude", color }],
+		});
+		const publisher = disposeAfterTest(registerSidebarPanel({ events }, panel("#00ff00")));
+		const changed = vi.fn();
+		const registry = disposeAfterTest(createSidebarPanelRegistry({ events, onChange: changed }));
+		publisher.update(panel("#ff0000"));
+		expect(registry.get("vendor:limits")?.rows[0]?.color).toBe("#ff0000");
+		expect(changed).toHaveBeenCalledTimes(2);
+	});
+
 	it("replays progress and detects progress-only changes, removal and no-op updates", () => {
 		const { events } = eventTransport();
 		const panel = (progress?: number) => ({

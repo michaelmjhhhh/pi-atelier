@@ -92,6 +92,8 @@ export type SidebarPanelRole = (typeof PANEL_ROLE_VALUES)[number];
 export interface SidebarPanelRow {
 	text: string;
 	role?: SidebarPanelRole;
+	/** Optional exact color (`#rrggbb`) on named themes with color enabled; `role` remains the fallback. */
+	color?: string;
 }
 
 /** Responsive label/value rows, laid out by Atelier at the current sidebar width. */
@@ -102,7 +104,20 @@ export interface SidebarPanelKeyValueRow {
 	valueRole?: SidebarPanelRole;
 	/** Optional finite fraction from 0 to 1, inclusive. Invalid values are ignored. */
 	progress?: number;
+	/** Optional exact colors (`#rrggbb`) on named themes with color enabled; the roles remain the fallback. */
+	labelColor?: string;
+	valueColor?: string;
+	/**
+	 * Optional 2–8 `#rrggbb` stops spread evenly across the whole meter track. Each filled cell takes the
+	 * color at its own position, so a fuller bar reaches further along the gradient. Invalid lists are ignored.
+	 */
+	progressGradient?: readonly string[];
 }
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+const isHexColor = (value: unknown): value is string => typeof value === "string" && HEX_COLOR.test(value);
+const colorField = <K extends string>(key: K, value: unknown): Partial<Record<K, string>> =>
+	isHexColor(value) ? ({ [key]: value.toLowerCase() } as Record<K, string>) : {};
 
 /** Structured, presentation-only data accepted from another extension. */
 export interface SidebarPanelContribution {
@@ -311,6 +326,14 @@ function sanitizeKeyValues(value: unknown): SidebarPanelKeyValueRow[] | undefine
 				: {}),
 			...(isSidebarPanelRole(row.labelRole) ? { labelRole: row.labelRole } : {}),
 			...(isSidebarPanelRole(row.valueRole) ? { valueRole: row.valueRole } : {}),
+			...colorField("labelColor", row.labelColor),
+			...colorField("valueColor", row.valueColor),
+			...(Array.isArray(row.progressGradient) &&
+			row.progressGradient.length >= 2 &&
+			row.progressGradient.length <= 8 &&
+			row.progressGradient.every(isHexColor)
+				? { progressGradient: row.progressGradient.map((stop: string) => stop.toLowerCase()) }
+				: {}),
 		});
 	}
 	return rows.length ? rows : undefined;
@@ -337,6 +360,7 @@ function sanitizeContribution(value: unknown): SanitizedSidebarPanelContribution
 		rows.push({
 			text: cleaned,
 			...(isRecord(row) && isSidebarPanelRole(row.role) ? { role: row.role } : {}),
+			...(isRecord(row) ? colorField("color", row.color) : {}),
 		});
 	}
 	const keyValues = sanitizeKeyValues(value.keyValues);
@@ -393,7 +417,10 @@ function sidebarPanelDataEqual(first: SidebarPanelData, second: SidebarPanelData
 		first.source === second.source &&
 		first.rows.length === second.rows.length &&
 		first.rows.every(
-			(row, index) => row.text === second.rows[index]?.text && row.role === second.rows[index]?.role,
+			(row, index) =>
+				row.text === second.rows[index]?.text &&
+				row.role === second.rows[index]?.role &&
+				row.color === second.rows[index]?.color,
 		) &&
 		JSON.stringify(first.keyValues) === JSON.stringify(second.keyValues)
 	);

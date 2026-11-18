@@ -11,7 +11,15 @@ import { contextRole, FOOTER_ICONS } from "./footer.js";
 import { type PrefillSnapshot, formatPrefillRows } from "./prefill.js";
 import { hasCapturingOverlay } from "./image-compositor.js";
 import { formatTokens } from "./metrics.js";
-import { type AtelierPalette, createPalette, type PaletteRole, type ThemeLike } from "./palette.js";
+import {
+	type AtelierPalette,
+	createPalette,
+	gradientRgb,
+	type PaletteRole,
+	parseHexColor,
+	type Rgb,
+	type ThemeLike,
+} from "./palette.js";
 import {
 	EMPTY_RUN_ACTIVITY,
 	formatDuration,
@@ -247,19 +255,27 @@ function labeledRow(
 	palette: AtelierPalette,
 	role: PaletteRole = "primary",
 	labelRole: PaletteRole = "muted",
-	progress?: { fraction: number; style: SidebarStyle },
+	progress?: { fraction: number; style: SidebarStyle; gradient?: readonly Rgb[] },
+	colors: { label?: Rgb | undefined; value?: Rgb | undefined } = {},
 ): string {
 	const left = truncateToWidth(label, Math.min(LABEL_COLUMN_WIDTH, Math.max(0, width - 8)), "…");
 	const right = truncateToWidth(value, Math.max(0, width - visibleWidth(left) - 1), "…");
 	const meterWidth = width - visibleWidth(left) - visibleWidth(right) - 2;
+	const paintedLeft = palette.paintColor(colors.label, labelRole, left);
+	const paintedRight = palette.paintColor(colors.value, role, right);
 	if (progress !== undefined && meterWidth >= 4) {
-		return `${palette.paint(labelRole, left)} ${progressMeter(progress.fraction * 100, meterWidth, palette, role, progress.style)} ${palette.paint(role, right)}`;
+		return `${paintedLeft} ${progressMeter(progress.fraction * 100, meterWidth, palette, role, progress.style, progress.gradient)} ${paintedRight}`;
 	}
 	return truncateToWidth(
-		`${palette.paint(labelRole, left)}${" ".repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(right)))}${palette.paint(role, right)}`,
+		`${paintedLeft}${" ".repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(right)))}${paintedRight}`,
 		width,
 		"",
 	);
+}
+
+/** Validated `#rrggbb` stops to RGB (sanitization already rejected invalid lists). */
+function hexStops(stops: readonly string[]): Rgb[] {
+	return stops.map(parseHexColor).filter((stop): stop is Rgb => stop !== undefined);
 }
 
 /** Framed panels keep the solid bar in eighth-cell steps; the minimal style draws a thin rule in half cells. */
@@ -274,6 +290,7 @@ function progressMeter(
 	palette: AtelierPalette,
 	role: PaletteRole,
 	style: SidebarStyle,
+	gradient?: readonly Rgb[],
 ): string {
 	const glyphs = METER_GLYPHS[style];
 	const steps = glyphs.partial.length + 1;
@@ -284,7 +301,14 @@ function progressMeter(
 	const full = Math.floor(units / steps);
 	const partial = units % steps;
 	const fill = glyphs.full.repeat(full) + (partial ? (glyphs.partial[partial - 1] ?? "") : "");
-	return `${palette.paint(role, fill)}${palette.paint("dim", glyphs.track.repeat(meterWidth - full - (partial ? 1 : 0)))}`;
+	const track = palette.paint("dim", glyphs.track.repeat(meterWidth - full - (partial ? 1 : 0)));
+	if (!gradient || gradient.length < 2 || !palette.tinted) return `${palette.paint(role, fill)}${track}`;
+	// Each filled cell takes the color at its own position on the whole track.
+	let painted = "";
+	for (const [cell, glyph] of Array.from(fill).entries()) {
+		painted += palette.paintColor(gradientRgb(gradient, (cell + 0.5) / meterWidth), role, glyph);
+	}
+	return `${painted}${track}`;
 }
 
 /** The run time, with the "last run" or "Turn N" context that leads it when there is room. */
@@ -1524,12 +1548,21 @@ export function renderSidebarLines(
 						palette,
 						row.valueRole ?? panel.role ?? "primary",
 						row.labelRole ?? "muted",
-						row.progress === undefined ? undefined : { fraction: row.progress, style },
+						row.progress === undefined
+							? undefined
+							: {
+									fraction: row.progress,
+									style,
+									...(row.progressGradient ? { gradient: hexStops(row.progressGradient) } : {}),
+								},
+						{ label: parseHexColor(row.labelColor), value: parseHexColor(row.valueColor) },
 					),
 				)
 			: panel.rows
 					.filter((row) => row.text)
-					.map((row) => palette.paint(row.role ?? panel.role ?? "primary", row.text));
+					.map((row) =>
+						palette.paintColor(parseHexColor(row.color), row.role ?? panel.role ?? "primary", row.text),
+					);
 		ordered.push({
 			name: `contributed:${panel.id}`,
 			section: {
@@ -1599,6 +1632,7 @@ function renderSidebarError(error: unknown, width: number, height: number, resiz
 		tinted: false,
 		paint: (_role, text) => text,
 		paintTint: (_role, text) => text,
+		paintColor: (_color, _role, text) => text,
 	};
 	return renderDock(["Sidebar unavailable", detail], safeWidth, safeHeight, plain, resizing);
 }

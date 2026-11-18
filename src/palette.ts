@@ -89,6 +89,29 @@ export interface AtelierPalette {
 	paint(role: PaletteRole, text: string): string;
 	/** A subdued shade of a role for chrome (panel frames, meter tracks); dim without truecolor. */
 	paintTint(role: PaletteRole, text: string, strength?: number): string;
+	/** An exact color from a contributor; the role on unnamed themes and with color disabled. */
+	paintColor(color: Rgb | undefined, fallback: PaletteRole, text: string): string;
+}
+
+/** `#rrggbb` to RGB; undefined for anything else. */
+export function parseHexColor(value: unknown): Rgb | undefined {
+	if (typeof value !== "string" || !/^#[0-9a-f]{6}$/i.test(value)) return undefined;
+	const n = Number.parseInt(value.slice(1), 16);
+	return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** Linear blend between evenly spaced stops at `position` (0 to 1). */
+export function gradientRgb(stops: readonly Rgb[], position: number): Rgb {
+	const first = stops[0];
+	if (!first) return [255, 255, 255];
+	if (stops.length === 1) return first;
+	const scaled = Math.min(1, Math.max(0, position)) * (stops.length - 1);
+	const index = Math.min(stops.length - 2, Math.floor(scaled));
+	const from = stops[index] ?? first;
+	const to = stops[index + 1] ?? from;
+	const t = scaled - index;
+	const mix = (channel: 0 | 1 | 2) => Math.round(from[channel] + (to[channel] - from[channel]) * t);
+	return [mix(0), mix(1), mix(2)];
 }
 
 /** The neutral every tint fades toward; mid-grey so tints stay legible on dark and light backgrounds. */
@@ -117,6 +140,10 @@ export function createPalette(theme: PaletteTheme, colorEnabled: boolean): Ateli
 		paintTint(role, text, strength) {
 			if (!tinted) return theme.fg("dim", text);
 			return paintRgb(tintRgb(role, strength), text);
+		},
+		paintColor(color, fallback, text) {
+			if (!color || !tinted) return this.paint(fallback, text);
+			return paintRgb(color, text);
 		},
 	};
 }

@@ -316,6 +316,19 @@ are ignored without dropping the row. Producers should cap over-limit fractions 
 fewer than four bar columns fit; label/value rendering is retained. Older hosts
 ignore `progress`. No-color mode uses plain filled/empty blocks.
 
+Optional exact colors, for contributors whose meaning is a continuous scale rather than a
+state: `labelColor` and `valueColor` on label/value rows and `color` on plain rows take a
+`#rrggbb` string; `progressGradient` takes 2–8 `#rrggbb` stops spread evenly across the whole
+bar track, and each filled cell takes the color at its own position, so a fuller bar reaches
+further along the gradient. They apply wherever Atelier paints its own RGB palette (a named
+theme with color enabled); with an unnamed theme or `NO_COLOR` the roles are used as before.
+Invalid colors are ignored without dropping the row, and older hosts ignore the fields.
+
+```ts
+{ label: "5h", value: "53%", progress: 0.53, valueColor: "#ffbf00",
+  progressGradient: ["#00ff00", "#ffff00", "#ff0000"], valueRole: "caution" }
+```
+
 - Panel IDs are namespaced (`vendor:name`).
 - New panels start hidden; enable them in **Settings → Sidebar**.
 - Titles and rows are plain text. Terminal sequences are stripped and oversized payloads are rejected (see the exported `SIDEBAR_PANEL_MAX_*` limits).
