@@ -264,19 +264,19 @@ describe("AtelierRuntime", () => {
 
 		runtime.replaceSessionDisplayOverride({
 			segmentLayout: DEFAULT_CONFIG.segmentLayout.map((entry) =>
-				entry.id === "performance" ? { ...entry, visible: true } : { ...entry },
+				entry.id === "performance" ? { ...entry, visible: false } : { ...entry },
 			),
 		});
 
 		expect(runtime.getDisplaySettings()).toMatchObject({ preset: "custom", density: "compact" });
-		expect(runtime.getDisplaySettings().segmentLayout).toContainEqual({ id: "performance", visible: true });
+		expect(runtime.getDisplaySettings().segmentLayout).toContainEqual({ id: "performance", visible: false });
 		expect(runtime.getDisplayProvenance()).toMatchObject({ density: "user", order: "session" });
 		expect(runtime.getDisplayProvenance().visibility.performance).toBe("session");
 		expect(requestRender).toHaveBeenCalledOnce();
 
 		runtime.clearSessionDisplayOverride();
 		expect(runtime.getDisplaySettings()).toMatchObject({ density: "compact" });
-		expect(runtime.getDisplaySettings().segmentLayout).toContainEqual({ id: "performance", visible: false });
+		expect(runtime.getDisplaySettings().segmentLayout).toContainEqual({ id: "performance", visible: true });
 		expect(runtime.getDisplayProvenance()).toMatchObject({ density: "user", order: "product" });
 		expect(requestRender).toHaveBeenCalledTimes(2);
 	});

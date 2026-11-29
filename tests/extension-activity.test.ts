@@ -151,6 +151,8 @@ describe("extension activity", () => {
 			workspace.handleInput("\u001b[B");
 		}
 		workspace.handleInput(" ");
+		// Restore the now-default visible state after checking the toggle works.
+		workspace.handleInput(" ");
 
 		const footerRequestRender = vi.fn();
 		const footer = h.setFooter.mock.calls[0]?.[0]({ requestRender: footerRequestRender }, plainTheme, {

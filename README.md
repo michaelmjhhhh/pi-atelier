@@ -204,9 +204,11 @@ reporting needs Pi 0.99 or newer.
 
 | Preset | Layout |
 | --- | --- |
-| **editorial** | Default layout |
+| **editorial** | Default layout with TTFT and TPS |
 | **minimal** | Compact layout |
 | **classic** | Detailed telemetry |
+
+The editorial preset shows the `performance` segment with live time-to-first-token and output speed. It is dropped automatically when the rail is too narrow; the Activity panel keeps its own fixed speed rows.
 
 Pi supports one custom footer and one custom editor at a time. Extension load order decides which one is visible. To keep another extension's footer and use only the Atelier sidebar, choose **Settings → General → Atelier footer → Off** (it takes effect when Settings closes) or set `"showFooter": false`. This also leaves Pi's composer unchanged. The sidebar does not show extension statuses while the Atelier footer is off.
 

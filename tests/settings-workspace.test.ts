@@ -149,12 +149,16 @@ describe("Settings Workspace", () => {
 	it("accumulates Segment edits and retains overrides on close", () => {
 		const h = harness();
 		// Focus performance: preset, density, pi, brand, activity, and metrics precede it.
+		expect(
+			resolveDisplayLayers(h.layers).display.segmentLayout.find((entry) => entry.id === "performance")
+				?.visible,
+		).toBe(true);
 		for (let index = 0; index < 6; index += 1) h.component.handleInput("\u001b[B");
 		h.component.handleInput(" ");
 		expect(
 			resolveDisplayLayers(h.layers).display.segmentLayout.find((entry) => entry.id === "performance")
 				?.visible,
-		).toBe(true);
+		).toBe(false);
 		// Metrics can be hidden too.
 		h.component.handleInput("\u001b[A");
 		h.component.handleInput(" ");

@@ -66,7 +66,16 @@ const layout = (visible: readonly SegmentId[]): SegmentLayout => {
 export const DISPLAY_TEMPLATES: Record<TemplateName, Pick<DisplaySettings, "density" | "segmentLayout">> = {
 	editorial: {
 		density: "comfortable",
-		segmentLayout: layout(["activity", "metrics", "context", "model", "git", "statuses", "menu"]),
+		segmentLayout: layout([
+			"activity",
+			"metrics",
+			"performance",
+			"context",
+			"model",
+			"git",
+			"statuses",
+			"menu",
+		]),
 	},
 	minimal: {
 		density: "compact",

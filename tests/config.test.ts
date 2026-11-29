@@ -19,7 +19,8 @@ describe("configuration validation", () => {
 			expect(visibility(template.segmentLayout, "context")).toBe(true);
 			expect(visibility(template.segmentLayout, "brand")).toBe(false);
 			expect(visibility(template.segmentLayout, "pi")).toBe(false);
-			expect(visibility(template.segmentLayout, "performance")).toBe(false);
+			const defaultTemplate = template === DEFAULT_CONFIG || template === DISPLAY_TEMPLATES.editorial;
+			expect(visibility(template.segmentLayout, "performance")).toBe(defaultTemplate);
 		}
 	});
 

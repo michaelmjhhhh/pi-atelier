@@ -1,0 +1,5 @@
+T1 [pending] Research pi-slate and monorepo from primary sources. Specs S1-S3.
+T2 [pending] Audit host dotenv and installed extensions for overlaps. Spec S4.
+T3 [pending] Implement minimal pi-atelier TUI improvements without model-context growth. Specs S1,S2,S4,S5.
+T4 [pending] Install or integrate non-overlapping monorepo extensions in host dotenv. Specs S3,S4.
+T5 [pending] Docs, changelog, focused verification and report. Specs S4,S5.
