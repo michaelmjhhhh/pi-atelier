@@ -144,7 +144,7 @@ describe("footer performance", () => {
 		expect(stripAnsi(renderFooterLine(state, withoutPerformance, plainTheme, 160))).not.toContain(
 			icons.latency,
 		);
-		expect(stripAnsi(renderFooterLine(state, DEFAULT_CONFIG, plainTheme, 160))).toContain(icons.latency);
+		expect(stripAnsi(renderFooterLine(state, DEFAULT_CONFIG, plainTheme, 160))).toContain("TTFT —");
 	});
 
 	it("renders response performance after a response starts", () => {
