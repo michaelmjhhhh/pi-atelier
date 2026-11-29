@@ -371,6 +371,8 @@ function compose(
 	const droppable = active
 		.filter((placed) => !isRequired(placed))
 		.sort((a, b) => ITEM_META[a.id].dropRank - ITEM_META[b.id].dropRank);
+	// The default performance item must not push contributed statuses off the rail.
+	drop(droppable.filter((placed) => placed.id === "performance"));
 	// Long contributed statuses must not force the rest of the rail into compact form.
 	drop(droppable.filter((placed) => ITEM_META[placed.id].dropRank === 0));
 
