@@ -41,11 +41,11 @@ S5. Output, quoted verbatim:
 
 ## Tasks
 
-- T1 — S1, S2, S3 — Research pi-slate and the wider monorepo from primary sources; extract TUI features, statistics, settings, benchmarks, Kitty Graphics details, and installable extensions. Route: generalist explorer. Commit: none.
-- T2 — S4 — Audit this host's live dotenv configuration and installed extensions; identify overlaps and safe integration points. Route: read-only explorer. Commit: none.
-- T3 — S1, S2, S4, S5 — Implement the smallest pi-atelier TUI improvements supported by the research, preserving minimalism and model context. Route: parent inline. Commit: pending.
-- T4 — S3, S4 — Install or integrate only useful, non-overlapping monorepo extensions in the correct host dotenv. Route: parent inline. Commit: pending.
-- T5 — S4, S5 — Update documentation and changelog, run focused checks, and report verified versus unverified items. Route: parent inline. Commit: pending.
+- T1 — S1, S2, S3 — Research pi-slate and the wider monorepo from primary sources; extract TUI features, statistics, settings, benchmarks, Kitty Graphics details, and installable extensions. Route: generalist explorer. Commit: none (research only).
+- T2 — S4 — Audit this host's live dotenv configuration and installed extensions; identify overlaps and safe integration points. Route: read-only explorer. Commit: none (audit only).
+- T3 — S1, S2, S4, S5 — Implement the smallest pi-atelier TUI improvements supported by the research, preserving minimalism and model context. Route: parent inline. Commit: a8ddaa7.
+- T4 — S3, S4 — Install or integrate only useful, non-overlapping monorepo extensions in the correct host dotenv. Route: parent inline. Commit: none (no qualifying extension).
+- T5 — S4, S5 — Update documentation and changelog, run focused checks, and report verified versus unverified items. Route: parent inline. Commit: a8ddaa7.
 
 ## Log
 
@@ -66,4 +66,6 @@ L2. Primary-source research evidence, 2026-11-29: `GaganSD/coding-agent-toolkit@
 
 L3. Host audit evidence: live Pi configuration is `/root/.pi/agent`. No `/root/git/personale/**/dotenv` candidate is byte-identical to live; each is stale relative to runtime registrations. `npm:pi-atelier` owns footer/editor components, `npm:gentle-pi` still provides `gentle-shell.ts`, and installed tools already cover search, subagents, structured questions, TPS and safety. Installing pi-slate or the monorepo tool extensions would duplicate owned surfaces or installed capabilities; `pi-automode` also changes permission behavior. Decision: do not install or sync any monorepo extension in this task. No canonical dotenv owner was proven, so live-only config edits were avoided.
 
-L4. Implemented TUI evidence: the existing `performance` segment already reports TTFT and TPS from UI-only `FooterState.performance`; no session entry or model-context field was added. The default editorial preset now includes `performance`; narrow rails still drop it through the existing responsive logic. README and Unreleased changelog were updated.
+L4. Implemented TUI evidence: the existing `performance` segment already reports TTFT and TPS from UI-only `FooterState.performance`; no session entry or model-context field was added. The default editorial preset now includes `performance`; narrow rails still drop it through the existing responsive logic. README and Unreleased changelog were updated. Work unit committed as `a8ddaa7`.
+
+L5. Verification evidence: RED observed in `tests/config.test.ts` before the source edit, then GREEN after adding `performance` to the editorial template. Focused runs passed: 735/735 tests across 24 files after test-expectation corrections, then 280/280 across 12 files after the final formatter-only reflow. Full `npm test` ended with 3097/3098 tests passing; the only test failure is the untouched `.worktrees/height-collapse-label/tests/split-pane.test.ts` `too-short`/`too-narrow` mismatch, plus the untouched `agents/gga-pi/init-repo.test.mjs` suite-discovery error. `npm run typecheck` still reports only the known `src/split-pane.ts(336,3)` `OverlayHandle` error. `git diff --check` passed. Biome reports the known schema-version mismatch and pre-existing import-order diagnostics in touched test files; the changed `src/display.ts` has no format diagnostic.
