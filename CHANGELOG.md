@@ -4,7 +4,7 @@
 
 - Add **Settings → Sidebar → Anchor**. **Bottom** rests the panel stack on the footer, so a growing panel pushes the panels above it up and Context, Changed files, and the panels below Activity stay put. Saved as the user-only `sidebarAnchor` (`"top"` by default) ([#138](https://github.com/michaelmjhhhh/pi-atelier/issues/138)).
 - Add **Settings → Sidebar → Reserve tool rows**. Activity keeps three tool rows, blank when fewer tools are listed and led by a dim `No tools yet` before the first one, plus its First token and Output speed rows before the first run, so its height holds between runs. A short terminal drops the reserved rows before any panel content. Off by default; saved as the user-only `reserveSidebarToolRows` ([#138](https://github.com/michaelmjhhhh/pi-atelier/issues/138)).
-- Show the `performance` segment in the default editorial Status Rail preset, with live TTFT and TPS; the responsive rail still drops it on narrow terminals.
+- Show the `performance` segment (TTFT and TPS) in the default **editorial** Status Rail preset. A narrow rail drops it before contributed statuses ([#143](https://github.com/michaelmjhhhh/pi-atelier/issues/143)).
 
 ## 0.22.0 — 2026-11-26
 
