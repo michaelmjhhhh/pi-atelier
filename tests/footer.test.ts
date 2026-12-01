@@ -140,7 +140,11 @@ describe("footer performance", () => {
 		const line = stripAnsi(renderFooterLine(state, config, plainTheme, 160));
 
 		expect(line).toContain(`${icons.latency} —  ${icons.speed} —`);
-		expect(stripAnsi(renderFooterLine(state, NERD, plainTheme, 160))).not.toContain(icons.latency);
+		const withoutPerformance = withVisible(["activity", "metrics", "context", "model", "menu"]);
+		expect(stripAnsi(renderFooterLine(state, withoutPerformance, plainTheme, 160))).not.toContain(
+			icons.latency,
+		);
+		expect(stripAnsi(renderFooterLine(state, DEFAULT_CONFIG, plainTheme, 160))).toContain("TTFT —");
 	});
 
 	it("renders response performance after a response starts", () => {
