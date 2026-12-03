@@ -36,6 +36,7 @@
 	"homepage": "https://github.com/michaelmjhhhh/pi-atelier#readme",
 	"scripts": {
 		"test": "vitest run",
+		"test:agents": "node --test agents/gga-pi/init-repo.test.mjs",
 		"test:watch": "vitest",
 		"typecheck": "tsc --noEmit",
 		"format": "biome format --write .",
@@ -45,7 +46,7 @@
 		"check:install": "node scripts/verify-install.mjs",
 		"bench:sidebar": "node scripts/benchmark-sidebar.mjs",
 		"bench:workspace": "node scripts/benchmark-workspace.mjs",
-		"check": "npm run typecheck && npm run format:check && npm test && npm run check:pack && npm run check:audit && npm run check:install"
+		"check": "npm run typecheck && npm run format:check && npm test && npm run test:agents && npm run check:pack && npm run check:audit && npm run check:install"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": ">=0.84.0",

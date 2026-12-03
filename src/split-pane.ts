@@ -43,6 +43,7 @@ interface FullscreenLayoutAdapterState {
 	owner: object;
 	originalRoot: Component;
 	splitRoot: Component;
+	mainMinSize: number;
 	sidebarWidth: number;
 	sidebarComponent: Component | undefined;
 }
@@ -210,9 +211,15 @@ export function createSplitPaneController(options: SplitPaneControllerOptions = 
 		adaptedTui[PI_084_REGULAR_RENDER_ADAPTER] = undefined;
 	};
 
-	const createFullscreenSplitRoot = (originalRoot: Component): Component =>
+	const createFullscreenSplitRoot = (originalRoot: Component, terminalWidth: number): Component =>
 		new HStack([
-			{ component: originalRoot, basis: 0, grow: 1, shrink: 1, minSize: MIN_MAIN_WIDTH },
+			{
+				component: originalRoot,
+				basis: 0,
+				grow: 1,
+				shrink: 1,
+				minSize: Math.min(MIN_MAIN_WIDTH, Math.max(0, Math.trunc(terminalWidth))),
+			},
 			{
 				component: fullscreenSidebarComponent ?? EMPTY_SIDEBAR_COMPONENT,
 				basis: sidebarWidth,
@@ -229,28 +236,33 @@ export function createSplitPaneController(options: SplitPaneControllerOptions = 
 		const adaptedTui = tui as AdaptedTui;
 		const currentState = adaptedTui[PI_084_FULLSCREEN_LAYOUT_ADAPTER];
 		if (currentState && currentState.owner !== adapterOwner) return;
+		const terminalWidth = Math.max(0, Math.trunc(tui.terminal.columns));
+		const mainMinSize = Math.min(MIN_MAIN_WIDTH, terminalWidth);
 		const currentRoot = adaptedTui.layoutRoot;
 		if (currentState?.owner === adapterOwner && currentRoot === currentState.splitRoot) {
 			if (
+				currentState.mainMinSize === mainMinSize &&
 				currentState.sidebarWidth === sidebarWidth &&
 				currentState.sidebarComponent === fullscreenSidebarComponent
 			) {
 				return;
 			}
-			const splitRoot = createFullscreenSplitRoot(currentState.originalRoot);
+			const splitRoot = createFullscreenSplitRoot(currentState.originalRoot, terminalWidth);
 			adaptedTui.setLayoutRoot(splitRoot);
 			currentState.splitRoot = splitRoot;
+			currentState.mainMinSize = mainMinSize;
 			currentState.sidebarWidth = sidebarWidth;
 			currentState.sidebarComponent = fullscreenSidebarComponent;
 			return;
 		}
 		if (!currentRoot) return;
-		const splitRoot = createFullscreenSplitRoot(currentRoot);
+		const splitRoot = createFullscreenSplitRoot(currentRoot, terminalWidth);
 		adaptedTui.setLayoutRoot(splitRoot);
 		adaptedTui[PI_084_FULLSCREEN_LAYOUT_ADAPTER] = {
 			owner: adapterOwner,
 			originalRoot: currentRoot,
 			splitRoot,
+			mainMinSize,
 			sidebarWidth,
 			sidebarComponent: fullscreenSidebarComponent,
 		};
@@ -373,6 +385,7 @@ export function createSplitPaneController(options: SplitPaneControllerOptions = 
 					focus: () => handle.focus(),
 					unfocus: (options) => handle.unfocus(options),
 					isFocused: () => handle.isFocused(),
+					getBounds: () => handle.getBounds(),
 				};
 			}
 			return Reflect.apply(base, tui, [component, overlayOptions]);
@@ -424,7 +437,7 @@ export function createSplitPaneController(options: SplitPaneControllerOptions = 
 		}
 	};
 
-	// All renderers and presentation consumers resolve the outer terminal width here.
+	// All renderers and presentation consumers resolve the outer terminal dimensions here.
 	// Invalid resize dimensions must not change the automatic expansion history.
 	const resolveLayout = (terminalWidth: number) => {
 		// Fullscreen layout normalizes invalid widths to 1; retain the raw terminal validity.
