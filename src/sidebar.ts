@@ -305,14 +305,19 @@ function labeledRow(
 type Segments = { parts: readonly { text: string; color?: Rgb | undefined }[]; widths?: readonly number[] };
 
 /** Value columns, each right-aligned to its shared width and separated by one space. */
-function alignedSegments(segments: Segments): string {
+function joinSegments(
+	segments: Segments,
+	paint: (part: Segments["parts"][number]) => string = (part) => part.text,
+): string {
 	return segments.parts
 		.map(
 			(part, index) =>
-				" ".repeat(Math.max(0, (segments.widths?.[index] ?? 0) - visibleWidth(part.text))) + part.text,
+				" ".repeat(Math.max(0, (segments.widths?.[index] ?? 0) - visibleWidth(part.text))) + paint(part),
 		)
 		.join(" ");
 }
+
+const alignedSegments = (segments: Segments): string => joinSegments(segments);
 
 function paintSegments(
 	segments: Segments,
@@ -320,13 +325,7 @@ function paintSegments(
 	fallback: Rgb | undefined,
 	role: PaletteRole,
 ): string {
-	return segments.parts
-		.map(
-			(part, index) =>
-				" ".repeat(Math.max(0, (segments.widths?.[index] ?? 0) - visibleWidth(part.text))) +
-				palette.paintColor(part.color ?? fallback, role, part.text),
-		)
-		.join(" ");
+	return joinSegments(segments, (part) => palette.paintColor(part.color ?? fallback, role, part.text));
 }
 
 /** Validated `#rrggbb` stops to RGB (sanitization already rejected invalid lists). */
