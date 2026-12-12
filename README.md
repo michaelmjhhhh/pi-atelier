@@ -352,6 +352,19 @@ the row; older hosts ignore the fields.
   progressGradient: ["#00ff00", "#ffff00", "#ff0000"] }
 ```
 
+Optional value columns: `valueSegments` splits `value` into up to six columns, each with an
+optional `color` (`#rrggbb`; the row's `valueColor` or role is the fallback). Their texts joined
+by single spaces must equal `value`, which stays the fallback for older hosts; otherwise the
+segments are ignored. Atelier right-aligns each column across the panel's meter rows, and across
+plain rows that have the same number of columns. In a panel whose meter rows use value columns,
+the meters also share label and value widths, so they start and end in the same columns; panels
+without `valueSegments` keep their current layout.
+
+```ts
+{ label: "5h", value: "53% 2h11m", progress: 0.53,
+  valueSegments: [{ text: "53%", color: "#ffbf00" }, { text: "2h11m" }] }
+```
+
 - Panel IDs are namespaced (`vendor:name`).
 - New panels start hidden; enable them in **Settings → Sidebar**.
 - Titles and rows are plain text. Terminal sequences are stripped and oversized payloads are rejected (see the exported `SIDEBAR_PANEL_MAX_*` limits).

@@ -142,6 +142,39 @@ describe("sidebar contribution protocol", () => {
 		]);
 	});
 
+	it("keeps value columns that join to the value and drops invalid ones without losing rows", () => {
+		const registry = disposeAfterTest(createSidebarPanelRegistry());
+		registry.handleEvent(
+			registration("vendor", 1, {
+				id: "vendor:limits",
+				title: "Limits",
+				rows: ["fallback"],
+				keyValues: [
+					{
+						label: "5h",
+						value: "53% 2h11m",
+						valueSegments: [{ text: "53%", color: "#FFBF00" }, { text: "2h11m" }],
+					},
+					{ label: "7d", value: "1% 5d", valueSegments: [{ text: "1%" }, { text: "4d" }] },
+					{ label: "1mo", value: "9% 3d", valueSegments: [{ text: "9%", color: "#zzzzzz" }, { text: "3d" }] },
+					{ label: "x", value: "y", valueSegments: Array.from({ length: 7 }, () => ({ text: "y" })) },
+					{ label: "z", value: "z", valueSegments: [{ text: "" }] },
+				],
+			}),
+		);
+		expect(registry.get("vendor:limits")?.keyValues).toEqual([
+			{
+				label: "5h",
+				value: "53% 2h11m",
+				valueSegments: [{ text: "53%", color: "#ffbf00" }, { text: "2h11m" }],
+			},
+			{ label: "7d", value: "1% 5d" },
+			{ label: "1mo", value: "9% 3d" },
+			{ label: "x", value: "y" },
+			{ label: "z", value: "z" },
+		]);
+	});
+
 	it("detects color-only changes on plain rows", () => {
 		const { events } = eventTransport();
 		const panel = (color: string) => ({
