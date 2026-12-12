@@ -175,6 +175,29 @@ describe("sidebar contribution protocol", () => {
 		]);
 	});
 
+	it("keeps headings, rule colors and valid sparklines; drops invalid ones without losing rows", () => {
+		const registry = disposeAfterTest(createSidebarPanelRegistry());
+		const rows = [
+			{ label: "Claude", value: "12m", heading: true, ruleColor: "#D97757" },
+			{ label: "bad", value: "h", heading: "yes", ruleColor: "red" },
+			{ label: "ok", value: "1", sparkline: [null, 0, 0.5, 1] },
+			{ label: "short", value: "2", sparkline: [0.5] },
+			{ label: "range", value: "3", sparkline: [0, 1.2] },
+			{ label: "nan", value: "4", sparkline: [0, Number.NaN] },
+			{ label: "long", value: "5", sparkline: Array.from({ length: 97 }, () => 0) },
+			{ label: "type", value: "6", sparkline: "▁▂" },
+		];
+		registry.handleEvent(
+			registration("vendor", 1, { id: "vendor:trend", title: "Trend", rows: ["fallback"], keyValues: rows }),
+		);
+		expect(registry.get("vendor:trend")?.keyValues).toEqual([
+			{ label: "Claude", value: "12m", heading: true, ruleColor: "#d97757" },
+			{ label: "bad", value: "h" },
+			{ label: "ok", value: "1", sparkline: [null, 0, 0.5, 1] },
+			...rows.slice(3).map(({ label, value }) => ({ label, value })),
+		]);
+	});
+
 	it("detects color-only changes on plain rows", () => {
 		const { events } = eventTransport();
 		const panel = (color: string) => ({

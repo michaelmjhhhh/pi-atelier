@@ -266,6 +266,8 @@ function labeledRow(
 	columns?: { label: number; value: number },
 	/** Colored value columns, padded to shared widths; the plain value is the fallback. */
 	segments?: Segments,
+	/** History drawn in the meter column instead of a bar. */
+	sparkline?: { points: readonly (number | null)[]; gradient?: readonly Rgb[] },
 ): string {
 	const left = truncateToWidth(label, Math.min(LABEL_COLUMN_WIDTH, Math.max(0, width - 8)), "…");
 	const columnText = segments ? alignedSegments(segments) : undefined;
@@ -275,7 +277,7 @@ function labeledRow(
 	let meterWidth = width - visibleWidth(left) - visibleWidth(right) - 2;
 	let labelPad = "";
 	let valuePad = "";
-	if (progress !== undefined && columns) {
+	if ((progress !== undefined || sparkline !== undefined) && columns) {
 		const labelColumn = Math.max(visibleWidth(left), Math.min(columns.label, LABEL_COLUMN_WIDTH));
 		const valueColumn = Math.max(visibleWidth(right), columns.value);
 		const aligned = width - labelColumn - valueColumn - 2;
@@ -292,6 +294,9 @@ function labeledRow(
 		(segmented && segments
 			? paintSegments(segments, palette, colors.value, role)
 			: palette.paintColor(colors.value, role, right));
+	if (sparkline !== undefined && meterWidth >= 4) {
+		return `${paintedLeft} ${sparklineCells(sparkline, meterWidth, palette, role)} ${paintedRight}`;
+	}
 	if (progress !== undefined && meterWidth >= 4) {
 		return `${paintedLeft} ${progressMeter(progress, meterWidth, palette, role)} ${paintedRight}`;
 	}
@@ -318,6 +323,63 @@ function joinSegments(
 }
 
 const alignedSegments = (segments: Segments): string => joinSegments(segments);
+
+/** A section heading: the label, a rule across the free width, then the value. */
+function headingRow(
+	label: string,
+	value: string,
+	width: number,
+	palette: AtelierPalette,
+	roles: { label: PaletteRole; value: PaletteRole },
+	colors: { label?: Rgb | undefined; value?: Rgb | undefined; rule?: Rgb | undefined },
+	segments?: Segments,
+): string {
+	const left = truncateToWidth(label, Math.max(0, width - 2), "…");
+	const columnText = segments ? alignedSegments(segments) : undefined;
+	const room = Math.max(0, width - visibleWidth(left) - 3);
+	const segmented = columnText !== undefined && visibleWidth(columnText) <= room;
+	const right = segmented ? (columnText ?? "") : truncateToWidth(value, room, "…");
+	const ruleWidth = width - visibleWidth(left) - visibleWidth(right) - (right ? 2 : 1);
+	if (ruleWidth < 1)
+		return labeledRow(label, value, width, palette, roles.value, roles.label, undefined, colors);
+	const paintedRight =
+		segmented && segments
+			? paintSegments(segments, palette, colors.value, roles.value)
+			: palette.paintColor(colors.value, roles.value, right);
+	const rule = palette.paintColor(colors.rule, "dim", "─".repeat(ruleWidth));
+	return `${palette.paintColor(colors.label, roles.label, left)} ${rule}${right ? ` ${paintedRight}` : ""}`;
+}
+
+const SPARK_GLYPHS = "▁▂▃▄▅▆▇█";
+
+/** Resample to the column width (each cell shows the highest point it covers) and draw by level. */
+function sparklineCells(
+	sparkline: { points: readonly (number | null)[]; gradient?: readonly Rgb[] },
+	width: number,
+	palette: AtelierPalette,
+	role: PaletteRole,
+): string {
+	const { points } = sparkline;
+	const gradient =
+		sparkline.gradient && sparkline.gradient.length >= 2 && palette.tinted ? sparkline.gradient : undefined;
+	let painted = "";
+	for (let cell = 0; cell < width; cell++) {
+		const from = Math.floor((cell * points.length) / width);
+		const to = Math.max(from + 1, Math.floor(((cell + 1) * points.length) / width));
+		const covered = points.slice(from, to).filter((point): point is number => point !== null);
+		if (covered.length === 0) {
+			painted += palette.paint("dim", "·");
+			continue;
+		}
+		const level = Math.max(...covered);
+		const glyph =
+			SPARK_GLYPHS[Math.min(SPARK_GLYPHS.length - 1, Math.round(level * (SPARK_GLYPHS.length - 1)))] ?? "▁";
+		painted += gradient
+			? palette.paintColor(gradientRgb(gradient, level), role, glyph)
+			: palette.paint(role, glyph);
+	}
+	return painted;
+}
 
 function paintSegments(
 	segments: Segments,
@@ -1686,7 +1748,10 @@ export function renderSidebarLines(
 		const panel = contributed.get(entry.id);
 		if (!panel) continue;
 		availableVisible = true;
-		const metered = panel.keyValues?.filter((row) => row.progress !== undefined) ?? [];
+		const metered =
+			panel.keyValues?.filter(
+				(row) => (row.progress !== undefined || row.sparkline !== undefined) && !row.heading,
+			) ?? [];
 		// Value columns align only when every segmented meter row has the same number of columns.
 		const segmentCounts = new Set(
 			metered.flatMap((row) => (row.valueSegments ? [row.valueSegments.length] : [])),
@@ -1698,7 +1763,10 @@ export function renderSidebarLines(
 					)
 				: undefined;
 		// Plain (unmetered) rows align per column count: rows with the same number of columns share widths.
-		const plain = panel.keyValues?.filter((row) => row.progress === undefined) ?? [];
+		const plain =
+			panel.keyValues?.filter(
+				(row) => row.progress === undefined && row.sparkline === undefined && !row.heading,
+			) ?? [];
 		const plainWidthsByCount = new Map<number, number[]>();
 		for (const count of new Set(
 			plain.flatMap((row) => (row.valueSegments ? [row.valueSegments.length] : [])),
@@ -1714,8 +1782,11 @@ export function renderSidebarLines(
 		}
 		const segmentsOf = (row: SidebarPanelKeyValueRow): Segments | undefined => {
 			if (!row.valueSegments) return undefined;
-			const widths =
-				row.progress !== undefined ? segmentWidths : plainWidthsByCount.get(row.valueSegments.length);
+			const widths = row.heading
+				? undefined
+				: row.progress !== undefined || row.sparkline !== undefined
+					? segmentWidths
+					: plainWidthsByCount.get(row.valueSegments.length);
 			return {
 				parts: row.valueSegments.map((part) => ({ text: part.text, color: parseHexColor(part.color) })),
 				...(widths && row.valueSegments.length === widths.length ? { widths } : {}),
@@ -1738,28 +1809,48 @@ export function renderSidebarLines(
 				: undefined;
 		const rows = panel.keyValues?.length
 			? panel.keyValues.map((row) =>
-					labeledRow(
-						row.label,
-						row.value,
-						contentWidth,
-						palette,
-						row.valueRole ?? panel.role ?? "primary",
-						row.labelRole ?? "muted",
-						row.progress === undefined
-							? undefined
-							: {
-									fraction: row.progress,
-									style,
-									...(row.progressGradient ? { gradient: hexStops(row.progressGradient) } : {}),
-									...(row.progressTrack ? { track: row.progressTrack } : {}),
-									...(row.progressShape ? { shape: row.progressShape } : {}),
-									...(row.progressMarker !== undefined ? { marker: row.progressMarker } : {}),
-									...(row.progressMarkerStyle ? { markerStyle: row.progressMarkerStyle } : {}),
+					row.heading
+						? headingRow(
+								row.label,
+								row.value,
+								contentWidth,
+								palette,
+								{ label: row.labelRole ?? "muted", value: row.valueRole ?? panel.role ?? "primary" },
+								{
+									label: parseHexColor(row.labelColor),
+									value: parseHexColor(row.valueColor),
+									rule: parseHexColor(row.ruleColor),
 								},
-						{ label: parseHexColor(row.labelColor), value: parseHexColor(row.valueColor) },
-						columns,
-						segmentsOf(row),
-					),
+								segmentsOf(row),
+							)
+						: labeledRow(
+								row.label,
+								row.value,
+								contentWidth,
+								palette,
+								row.valueRole ?? panel.role ?? "primary",
+								row.labelRole ?? "muted",
+								row.progress === undefined
+									? undefined
+									: {
+											fraction: row.progress,
+											style,
+											...(row.progressGradient ? { gradient: hexStops(row.progressGradient) } : {}),
+											...(row.progressTrack ? { track: row.progressTrack } : {}),
+											...(row.progressShape ? { shape: row.progressShape } : {}),
+											...(row.progressMarker !== undefined ? { marker: row.progressMarker } : {}),
+											...(row.progressMarkerStyle ? { markerStyle: row.progressMarkerStyle } : {}),
+										},
+								{ label: parseHexColor(row.labelColor), value: parseHexColor(row.valueColor) },
+								columns,
+								segmentsOf(row),
+								row.sparkline
+									? {
+											points: row.sparkline,
+											...(row.progressGradient ? { gradient: hexStops(row.progressGradient) } : {}),
+										}
+									: undefined,
+							),
 				)
 			: panel.rows
 					.filter((row) => row.text)

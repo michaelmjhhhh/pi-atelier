@@ -127,6 +127,15 @@ export interface SidebarPanelKeyValueRow {
 	 * rows with the same number of columns.
 	 */
 	valueSegments?: readonly SidebarPanelTextSegment[];
+	/** Render as a section heading: the label, a rule across the free width, then the value. */
+	heading?: boolean;
+	/** Exact rule color (`#rrggbb`) for a heading row; dim otherwise. */
+	ruleColor?: string;
+	/**
+	 * Optional history drawn in the meter column instead of a bar: 2–96 values from 0 to 1 (or null for
+	 * no data), oldest first. Colored by level with `progressGradient` where exact colors apply.
+	 */
+	sparkline?: readonly (number | null)[];
 }
 
 export interface SidebarPanelTextSegment {
@@ -385,6 +394,17 @@ function sanitizeKeyValues(value: unknown): SidebarPanelKeyValueRow[] | undefine
 				? { progressMarkerStyle: row.progressMarkerStyle }
 				: {}),
 			...sanitizeSegments(row.valueSegments, text),
+			...(row.heading === true ? { heading: true } : {}),
+			...colorField("ruleColor", row.ruleColor),
+			...(Array.isArray(row.sparkline) &&
+			row.sparkline.length >= 2 &&
+			row.sparkline.length <= 96 &&
+			row.sparkline.every(
+				(point: unknown) =>
+					point === null || (typeof point === "number" && Number.isFinite(point) && point >= 0 && point <= 1),
+			)
+				? { sparkline: [...row.sparkline] }
+				: {}),
 		});
 	}
 	return rows.length ? rows : undefined;

@@ -8,6 +8,7 @@
 - Add optional exact colors to contributed Sidebar panels: `labelColor`/`valueColor` on label/value rows, `color` on plain rows (`#rrggbb`), and `progressGradient` (2–8 stops across the whole bar, each filled cell colored at its position). They apply where Atelier paints its RGB palette (named themes); unnamed themes and `NO_COLOR` keep the roles. Color-only row changes now trigger a redraw ([#145](https://github.com/michaelmjhhhh/pi-atelier/issues/145)).
 - Add optional meter shapes to contributed Sidebar panels: `progressShape: "half"` (lower-half blocks that keep stacked meters apart), `progressTrack: "ghost"` (the darkened gradient as the track), and `progressMarker` (0–1, e.g. elapsed time in a quota window) with `progressMarkerStyle: "cap" | "lit"`. Rows without them render as before ([#145](https://github.com/michaelmjhhhh/pi-atelier/issues/145)).
 - Add optional value columns to contributed Sidebar panels: `valueSegments` (up to six, each with an optional `#rrggbb` color) are right-aligned across a panel's meter rows and across plain rows with the same number of columns. In panels that use them, meters also share label and value widths; other panels keep their layout ([#145](https://github.com/michaelmjhhhh/pi-atelier/issues/145)).
+- Add section headings (`heading: true`, optional `ruleColor`) and sparklines (`sparkline`: 2–96 values from 0 to 1 or `null`, colored by level with `progressGradient`) to contributed Sidebar panels ([#145](https://github.com/michaelmjhhhh/pi-atelier/issues/145)).
 
 ## 0.22.0 — 2026-11-26
 

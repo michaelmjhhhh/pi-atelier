@@ -1512,3 +1512,69 @@ describe("contributed value columns", () => {
 		expect(c?.text).toMatch(/ single$/);
 	});
 });
+
+describe("contributed headings and sparklines", () => {
+	const onlyLimits = {
+		...DEFAULT_CONFIG,
+		sidebarPanelLayout: [
+			{ id: "vendor:limits" as const, visible: true },
+			...DEFAULT_CONFIG.sidebarPanelLayout.map((entry) => ({ ...entry, visible: false })),
+		],
+	};
+	function panelRows(keyValues: SidebarPanelKeyValueRow[], { color = false, width = 44 } = {}) {
+		const lines = renderSidebarLines(
+			{
+				...snapshot(),
+				sidebarPanels: [
+					{ id: "vendor:limits", title: "Limits", rows: [{ text: "fallback" }], keyValues, source: "vendor" },
+				],
+			},
+			onlyLimits,
+			theme,
+			width,
+			30,
+			{ colorEnabled: color, now: 0 },
+		);
+		return keyValues.map((row) => {
+			const raw = lines.find((line) => contentRows([line])[0]?.startsWith(`${row.label} `)) ?? "";
+			return { raw, text: contentRows([raw])[0] ?? "" };
+		});
+	}
+
+	it("draws a heading as label, rule and value, and leaves it out of meter alignment", () => {
+		const [heading, meter] = panelRows([
+			{ label: "Claude", value: "⚡1 12m", heading: true, valueSegments: [{ text: "⚡1" }, { text: "12m" }] },
+			{ label: "5h", value: "53% 2h", progress: 0.53, valueSegments: [{ text: "53%" }, { text: "2h" }] },
+		]);
+		expect(heading?.text).toMatch(/^Claude ─+ ⚡1 12m$/);
+		expect(meter?.text).toMatch(/^5h █+[▏▎▍▌▋▊▉]?░+ 53% 2h$/);
+	});
+
+	it("paints a heading's rule in its exact color, and truncates the value before the rule when narrow", () => {
+		const [colored] = panelRows([{ label: "Claude", value: "12m", heading: true, ruleColor: "#d97757" }], {
+			color: true,
+		});
+		expect(colored?.raw).toContain("\u001b[38;2;217;119;87m─");
+		const [narrow] = panelRows([{ label: "Claude", value: "a long value", heading: true }], { width: 22 });
+		expect(narrow?.text).toMatch(/^Claude ─+ a long…$/);
+	});
+
+	it("draws a sparkline by level in the meter column, with dots for missing data", () => {
+		const [row] = panelRows([{ label: "trend", value: "40%", sparkline: [0, null, 0.5, 1] }]);
+		const cells = /^trend (\S+) 40%$/.exec(row?.text ?? "")?.[1] ?? "";
+		expect(cells.length).toBeGreaterThanOrEqual(4);
+		expect(cells.startsWith("▁")).toBe(true);
+		expect(cells.endsWith("█")).toBe(true);
+		expect(cells).toContain("·");
+		expect(cells).toMatch(/[▄▅]/);
+	});
+
+	it("colors sparkline cells by level along the gradient where exact colors apply", () => {
+		const [row] = panelRows(
+			[{ label: "trend", value: "1", sparkline: [0, 1], progressGradient: ["#000000", "#ffffff"] }],
+			{ color: true },
+		);
+		expect(row?.raw).toContain("\u001b[38;2;0;0;0m▁");
+		expect(row?.raw).toContain("\u001b[38;2;255;255;255m█");
+	});
+});
