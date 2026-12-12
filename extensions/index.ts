@@ -640,7 +640,9 @@ export default function atelierExtension(
 					// Fullscreen Pi crops the top of a tall draft after editor rendering.
 					// Keep essential state in the bottom footer on short terminals.
 					const line =
-						getCurrentSession() && tui.terminal.rows >= 12 ? (footer?.renderHeader(width) ?? "") : "";
+						getCurrentSession() && tui.terminal.rows >= 24 && tui.terminal.columns >= 80
+							? (footer?.renderHeader(width) ?? "")
+							: "";
 					headerRendered = Boolean(line);
 					return line;
 				};

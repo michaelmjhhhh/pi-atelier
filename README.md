@@ -421,6 +421,12 @@ npm run check
 
 The last command opens a temporary session with only the checkout's extension loaded, so it does not conflict with an installed copy. See [CONTRIBUTING.md](https://github.com/michaelmjhhhh/pi-atelier/blob/main/CONTRIBUTING.md).
 
+### Maintainer publishing
+
+Versioned tags publish through `.github/workflows/publish.yml`. Before using the workflow, configure an npm Trusted Publisher for the `michaelmjhhhh/pi-atelier` repository with this exact workflow filename. The workflow checks that the `vX.Y.Z` tag matches `package.json`, runs `npm run check`, and publishes through GitHub OIDC without an `NPM_TOKEN`.
+
+The unscoped `pi-atelier` package is public by default. A release tag must use a new package version; npm does not allow republishing an existing version.
+
 <details>
 <summary>Validation and dependency notes</summary>
 
