@@ -342,7 +342,8 @@ Optional meter shape, for stacked meters and time-based limits:
   drawing a tick, and shows a faint cap only where the fill already covers the marker. The
   default is `"cap"`.
 
-Rows without these fields render exactly as before. Invalid values are ignored without dropping
+Without color (`NO_COLOR`), half-height meters keep the plain filled/empty blocks and every
+marker is a `│` tick. Rows without these fields render exactly as before. Invalid values are ignored without dropping
 the row; older hosts ignore the fields.
 
 ```ts

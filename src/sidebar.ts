@@ -344,7 +344,8 @@ function progressMeter(
 		return `${painted}${track}`;
 	}
 	const ghostTrack = gradient !== undefined && meter.track === "ghost";
-	const half = meter.shape === "half";
+	// Half blocks tell fill from track by color alone, so without color the meter keeps its plain blocks.
+	const half = meter.shape === "half" && palette.colorEnabled;
 	const glyphs = half ? HALF_GLYPHS : METER_GLYPHS[meter.style];
 	// A half-height meter over a ghost track blends its boundary cell; other meters use partial glyphs.
 	const blended = half && ghostTrack;
@@ -356,15 +357,12 @@ function progressMeter(
 	const full = Math.floor(units / steps);
 	const partial = units % steps;
 	const trackGlyph = ghostTrack && !half && meter.style === "framed" ? "█" : glyphs.track;
-	const lit = ghostTrack && meter.markerStyle === "lit";
+	// Without a marker there is nothing to light up to, so `lit` keeps the plain ghost track.
+	const lit = ghostTrack && meter.markerStyle === "lit" && markerCell >= 0;
 	let painted = "";
 	for (let cell = 0; cell < meterWidth; cell++) {
 		const color = gradient ? gradientRgb(gradient, (cell + 0.5) / meterWidth) : undefined;
-		const strength = lit
-			? markerCell >= 0 && cell <= markerCell
-				? LIT_STRENGTH
-				: UNLIT_STRENGTH
-			: GHOST_STRENGTH;
+		const strength = lit ? (cell <= markerCell ? LIT_STRENGTH : UNLIT_STRENGTH) : GHOST_STRENGTH;
 		const ghost = ghostTrack && color ? mixRgb(color, GHOST_BASE, strength) : undefined;
 		// What this cell shows without a marker: fill, boundary, or track.
 		let glyph: string;

@@ -1382,9 +1382,11 @@ describe("contributed meter shapes", () => {
 		expect(meterRow({ progress: 0.5, progressGradient: GREEN }).text).toMatch(/^5h █+[▏▎▍▌▋▊▉]?░+ 50%$/);
 	});
 
-	it("draws half-height meters with lower-half blocks", () => {
-		const { text } = meterRow({ progress: 0.5, progressShape: "half" }, false);
-		expect(text).toMatch(/^5h [▄▖]+ 50%$/);
+	it("draws half-height meters with lower-half blocks, and plain blocks without color", () => {
+		expect(meterRow({ progress: 0.5, progressShape: "half" }).text).toMatch(/^5h [▄▖]+ 50%$/);
+		expect(meterRow({ progress: 0.5, progressShape: "half" }, false).text).toBe(
+			meterRow({ progress: 0.5 }, false).text,
+		);
 	});
 
 	it("ignores a ghost track without a gradient, and paints the darkened gradient across the track with one", () => {

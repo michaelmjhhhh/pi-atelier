@@ -120,9 +120,7 @@ export function gradientRgb(stops: readonly Rgb[], position: number): Rgb {
 const TINT_BASE: Rgb = [92, 96, 102];
 
 function tintRgb(role: PaletteRole, strength = 0.4): Rgb {
-	const mix = (index: 0 | 1 | 2) =>
-		Math.round(TINT_BASE[index] + (PALETTE_RGB[role][index] - TINT_BASE[index]) * strength);
-	return [mix(0), mix(1), mix(2)];
+	return mixRgb(PALETTE_RGB[role], TINT_BASE, strength);
 }
 
 /** `strength` of `color` over `base`: 0 is the base, 1 is the color. */
@@ -155,7 +153,7 @@ export function createPalette(theme: PaletteTheme, colorEnabled: boolean): Ateli
 			return paintRgb(color, text);
 		},
 		paintColors(foreground, background, fallback, text) {
-			if (!tinted) return this.paint(fallback, text);
+			if (!tinted) return paint(fallback, text);
 			const [red, green, blue] = background;
 			return `\u001b[48;2;${red};${green};${blue}m${paintRgb(foreground, text)}\u001b[49m`;
 		},
