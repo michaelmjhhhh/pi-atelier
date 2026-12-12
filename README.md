@@ -365,6 +365,22 @@ without `valueSegments` keep their current layout.
   valueSegments: [{ text: "53%", color: "#ffbf00" }, { text: "2h11m" }] }
 ```
 
+Optional structure inside a panel:
+
+- `heading: true` draws the row as a section heading: the label, a rule across the free width,
+  then the value (or its `valueSegments`). `ruleColor` (`#rrggbb`) colors the rule, which is dim
+  otherwise. Headings take no part in meter alignment.
+- `sparkline` (2–96 values from `0` to `1`, or `null` for no data, oldest first) draws a history
+  in the meter column instead of a bar, one level glyph per cell (`·` where there is no data).
+  With `progressGradient`, each cell takes the gradient's color at its level where exact colors
+  apply. Invalid lists are ignored without dropping the row.
+
+```ts
+{ label: "Claude", value: "12m", heading: true, ruleColor: "#d97757" }
+{ label: "5h trend", value: "53%", sparkline: [0.1, 0.2, null, 0.4, 0.53],
+  progressGradient: ["#00ff00", "#ffff00", "#ff0000"] }
+```
+
 - Panel IDs are namespaced (`vendor:name`).
 - New panels start hidden; enable them in **Settings → Sidebar**.
 - Titles and rows are plain text. Terminal sequences are stripped and oversized payloads are rejected (see the exported `SIDEBAR_PANEL_MAX_*` limits).
