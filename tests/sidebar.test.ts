@@ -1429,3 +1429,86 @@ describe("contributed meter shapes", () => {
 		).toMatch(/^5h █+[▏▎▍▌▋▊▉]?░+│░+ 50%$/);
 	});
 });
+
+describe("contributed value columns", () => {
+	const onlyLimits = {
+		...DEFAULT_CONFIG,
+		sidebarPanelLayout: [
+			{ id: "vendor:limits" as const, visible: true },
+			...DEFAULT_CONFIG.sidebarPanelLayout.map((entry) => ({ ...entry, visible: false })),
+		],
+	};
+	/** Raw and frameless rows of a contributed panel, keyed by label. */
+	function panelRows(keyValues: SidebarPanelKeyValueRow[], color = false) {
+		const lines = renderSidebarLines(
+			{
+				...snapshot(),
+				sidebarPanels: [
+					{ id: "vendor:limits", title: "Limits", rows: [{ text: "fallback" }], keyValues, source: "vendor" },
+				],
+			},
+			onlyLimits,
+			theme,
+			44,
+			30,
+			{ colorEnabled: color, now: 0 },
+		);
+		return keyValues.map((row) => {
+			const raw = lines.find((line) => contentRows([line])[0]?.startsWith(`${row.label} `)) ?? "";
+			return { raw, text: contentRows([raw])[0] ?? "" };
+		});
+	}
+	const meterStart = (text: string) => text.search(/[█▏▎▍▌▋▊▉░]/);
+
+	it("aligns a panel's meters and value columns when its meter rows use value columns", () => {
+		const [five, seven] = panelRows([
+			{
+				label: "5h",
+				value: "53% 2h11m",
+				progress: 0.53,
+				valueSegments: [{ text: "53%" }, { text: "2h11m" }],
+			},
+			{ label: "weekly", value: "7% 4d", progress: 0.07, valueSegments: [{ text: "7%" }, { text: "4d" }] },
+		]);
+		expect(meterStart(five?.text ?? "")).toBe(meterStart(seven?.text ?? ""));
+		expect(five?.text).toMatch(/ 53% 2h11m$/);
+		expect(seven?.text).toMatch(/  7%    4d$/);
+		expect(five?.text.length).toBe(seven?.text.length);
+	});
+
+	it("keeps the current layout for panels without value columns", () => {
+		const [five, seven] = panelRows([
+			{ label: "5h", value: "53%", progress: 0.53 },
+			{ label: "weekly", value: "7%", progress: 0.07 },
+		]);
+		expect(meterStart(five?.text ?? "")).toBe(3);
+		expect(meterStart(seven?.text ?? "")).toBe(7);
+	});
+
+	it("paints each column in its own color, with the row's value color as the fallback", () => {
+		const [row] = panelRows(
+			[
+				{
+					label: "5h",
+					value: "53% 2h",
+					valueColor: "#010203",
+					valueSegments: [{ text: "53%", color: "#ffbf00" }, { text: "2h" }],
+				},
+			],
+			true,
+		);
+		expect(row?.raw).toContain("\u001b[38;2;255;191;0m53%");
+		expect(row?.raw).toContain("\u001b[38;2;1;2;3m2h");
+	});
+
+	it("aligns plain rows that have the same number of columns", () => {
+		const [a, b, c] = panelRows([
+			{ label: "a", value: "1 abc", valueSegments: [{ text: "1" }, { text: "abc" }] },
+			{ label: "b", value: "100 x", valueSegments: [{ text: "100" }, { text: "x" }] },
+			{ label: "c", value: "single", valueSegments: [{ text: "single" }] },
+		]);
+		expect(a?.text).toMatch(/  1 abc$/);
+		expect(b?.text).toMatch(/100   x$/);
+		expect(c?.text).toMatch(/ single$/);
+	});
+});

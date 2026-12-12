@@ -121,7 +121,21 @@ export interface SidebarPanelKeyValueRow {
 	progressMarker?: number;
 	/** `lit`: with a ghost track, light the track up to the marker; a faint cap only where the fill covers it. */
 	progressMarkerStyle?: "cap" | "lit";
+	/**
+	 * Optional colored columns of `value`: their texts joined by single spaces must equal `value`, which
+	 * stays the fallback. Atelier right-aligns each column across the panel's meter rows, and across plain
+	 * rows with the same number of columns.
+	 */
+	valueSegments?: readonly SidebarPanelTextSegment[];
 }
+
+export interface SidebarPanelTextSegment {
+	text: string;
+	/** Optional exact color (`#rrggbb`); the row's value color or role remains the fallback. */
+	color?: string;
+}
+
+const SIDEBAR_PANEL_MAX_SEGMENTS = 6;
 
 const isHexColor = (value: unknown): value is string => parseHexColor(value) !== undefined;
 const colorField = <K extends string>(key: K, value: unknown): Partial<Record<K, string>> =>
@@ -305,6 +319,23 @@ export function normalizeSidebarPanelLayout(
 export const isSidebarPanelTextWithinRawLimit = (value: unknown, maxCodeUnits: number): value is string =>
 	typeof value === "string" && value.length <= maxCodeUnits;
 
+/** Segments survive only when every run is valid and their texts join to the sanitized value. */
+function sanitizeSegments(value: unknown, text: string): { valueSegments?: SidebarPanelTextSegment[] } {
+	if (!Array.isArray(value) || value.length === 0 || value.length > SIDEBAR_PANEL_MAX_SEGMENTS) return {};
+	const segments: SidebarPanelTextSegment[] = [];
+	for (const segment of value) {
+		if (
+			!isRecord(segment) ||
+			!isSidebarPanelTextWithinRawLimit(segment.text, SIDEBAR_PANEL_MAX_RAW_ROW_CODE_UNITS)
+		)
+			return {};
+		const cleaned = sanitizeInline(segment.text);
+		if (!cleaned || (segment.color !== undefined && !isHexColor(segment.color))) return {};
+		segments.push({ text: cleaned, ...colorField("color", segment.color) });
+	}
+	return segments.map((segment) => segment.text).join(" ") === text ? { valueSegments: segments } : {};
+}
+
 function sanitizeKeyValues(value: unknown): SidebarPanelKeyValueRow[] | undefined {
 	if (!Array.isArray(value) || value.length === 0 || value.length > SIDEBAR_PANEL_MAX_ROWS) return undefined;
 	const rows: SidebarPanelKeyValueRow[] = [];
@@ -353,6 +384,7 @@ function sanitizeKeyValues(value: unknown): SidebarPanelKeyValueRow[] | undefine
 			...(row.progressMarkerStyle === "cap" || row.progressMarkerStyle === "lit"
 				? { progressMarkerStyle: row.progressMarkerStyle }
 				: {}),
+			...sanitizeSegments(row.valueSegments, text),
 		});
 	}
 	return rows.length ? rows : undefined;

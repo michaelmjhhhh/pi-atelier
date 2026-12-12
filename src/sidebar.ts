@@ -29,7 +29,11 @@ import {
 	type RunActivitySnapshot,
 	type ToolActivity,
 } from "./run-activity.js";
-import { isBuiltinSidebarPanelId, type SidebarPanelData } from "./sidebar-panels.js";
+import {
+	isBuiltinSidebarPanelId,
+	type SidebarPanelData,
+	type SidebarPanelKeyValueRow,
+} from "./sidebar-panels.js";
 import { formatAge, formatRecapCost, type SessionRecapView } from "./session-recap.js";
 import { createSplitPaneController, type SidebarMode, type SidebarStatus } from "./split-pane.js";
 import { createInertAtelierState } from "./state.js";
@@ -258,12 +262,36 @@ function labeledRow(
 	labelRole: PaletteRole = "muted",
 	progress?: MeterOptions,
 	colors: { label?: Rgb | undefined; value?: Rgb | undefined } = {},
+	/** Shared label/value widths so a panel's meters start and end in the same columns. */
+	columns?: { label: number; value: number },
+	/** Colored value columns, padded to shared widths; the plain value is the fallback. */
+	segments?: Segments,
 ): string {
 	const left = truncateToWidth(label, Math.min(LABEL_COLUMN_WIDTH, Math.max(0, width - 8)), "…");
-	const right = truncateToWidth(value, Math.max(0, width - visibleWidth(left) - 1), "…");
-	const meterWidth = width - visibleWidth(left) - visibleWidth(right) - 2;
-	const paintedLeft = palette.paintColor(colors.label, labelRole, left);
-	const paintedRight = palette.paintColor(colors.value, role, right);
+	const columnText = segments ? alignedSegments(segments) : undefined;
+	const room = Math.max(0, width - visibleWidth(left) - 1);
+	const segmented = columnText !== undefined && visibleWidth(columnText) <= room;
+	const right = segmented ? columnText : truncateToWidth(value, room, "…");
+	let meterWidth = width - visibleWidth(left) - visibleWidth(right) - 2;
+	let labelPad = "";
+	let valuePad = "";
+	if (progress !== undefined && columns) {
+		const labelColumn = Math.max(visibleWidth(left), Math.min(columns.label, LABEL_COLUMN_WIDTH));
+		const valueColumn = Math.max(visibleWidth(right), columns.value);
+		const aligned = width - labelColumn - valueColumn - 2;
+		// Alignment never costs a usable meter: fall back to the row's own widths when it would.
+		if (aligned >= 4) {
+			labelPad = " ".repeat(labelColumn - visibleWidth(left));
+			valuePad = " ".repeat(valueColumn - visibleWidth(right));
+			meterWidth = aligned;
+		}
+	}
+	const paintedLeft = palette.paintColor(colors.label, labelRole, left) + labelPad;
+	const paintedRight =
+		valuePad +
+		(segmented && segments
+			? paintSegments(segments, palette, colors.value, role)
+			: palette.paintColor(colors.value, role, right));
 	if (progress !== undefined && meterWidth >= 4) {
 		return `${paintedLeft} ${progressMeter(progress, meterWidth, palette, role)} ${paintedRight}`;
 	}
@@ -272,6 +300,32 @@ function labeledRow(
 		width,
 		"",
 	);
+}
+
+type Segments = { parts: readonly { text: string; color?: Rgb | undefined }[]; widths?: readonly number[] };
+
+/** Value columns, each right-aligned to its shared width and separated by one space. */
+function joinSegments(
+	segments: Segments,
+	paint: (part: Segments["parts"][number]) => string = (part) => part.text,
+): string {
+	return segments.parts
+		.map(
+			(part, index) =>
+				" ".repeat(Math.max(0, (segments.widths?.[index] ?? 0) - visibleWidth(part.text))) + paint(part),
+		)
+		.join(" ");
+}
+
+const alignedSegments = (segments: Segments): string => joinSegments(segments);
+
+function paintSegments(
+	segments: Segments,
+	palette: AtelierPalette,
+	fallback: Rgb | undefined,
+	role: PaletteRole,
+): string {
+	return joinSegments(segments, (part) => palette.paintColor(part.color ?? fallback, role, part.text));
 }
 
 /** Validated `#rrggbb` stops to RGB (sanitization already rejected invalid lists). */
@@ -1632,6 +1686,56 @@ export function renderSidebarLines(
 		const panel = contributed.get(entry.id);
 		if (!panel) continue;
 		availableVisible = true;
+		const metered = panel.keyValues?.filter((row) => row.progress !== undefined) ?? [];
+		// Value columns align only when every segmented meter row has the same number of columns.
+		const segmentCounts = new Set(
+			metered.flatMap((row) => (row.valueSegments ? [row.valueSegments.length] : [])),
+		);
+		const segmentWidths =
+			segmentCounts.size === 1
+				? Array.from({ length: [...segmentCounts][0] ?? 0 }, (_, index) =>
+						Math.max(0, ...metered.map((row) => visibleWidth(row.valueSegments?.[index]?.text ?? ""))),
+					)
+				: undefined;
+		// Plain (unmetered) rows align per column count: rows with the same number of columns share widths.
+		const plain = panel.keyValues?.filter((row) => row.progress === undefined) ?? [];
+		const plainWidthsByCount = new Map<number, number[]>();
+		for (const count of new Set(
+			plain.flatMap((row) => (row.valueSegments ? [row.valueSegments.length] : [])),
+		)) {
+			const group = plain.filter((row) => row.valueSegments?.length === count);
+			if (group.length < 2) continue;
+			plainWidthsByCount.set(
+				count,
+				Array.from({ length: count }, (_, index) =>
+					Math.max(0, ...group.map((row) => visibleWidth(row.valueSegments?.[index]?.text ?? ""))),
+				),
+			);
+		}
+		const segmentsOf = (row: SidebarPanelKeyValueRow): Segments | undefined => {
+			if (!row.valueSegments) return undefined;
+			const widths =
+				row.progress !== undefined ? segmentWidths : plainWidthsByCount.get(row.valueSegments.length);
+			return {
+				parts: row.valueSegments.map((part) => ({ text: part.text, color: parseHexColor(part.color) })),
+				...(widths && row.valueSegments.length === widths.length ? { widths } : {}),
+			};
+		};
+		// Meters share label and value columns only in panels that opt in with value columns, so panels
+		// without `valueSegments` keep their current layout.
+		const columns =
+			metered.length > 1 && metered.some((row) => row.valueSegments)
+				? {
+						label: Math.max(0, ...metered.map((row) => visibleWidth(row.label))),
+						value: Math.max(
+							0,
+							...metered.map((row) => {
+								const segments = segmentsOf(row);
+								return segments ? visibleWidth(alignedSegments(segments)) : visibleWidth(row.value);
+							}),
+						),
+					}
+				: undefined;
 		const rows = panel.keyValues?.length
 			? panel.keyValues.map((row) =>
 					labeledRow(
@@ -1653,6 +1757,8 @@ export function renderSidebarLines(
 									...(row.progressMarkerStyle ? { markerStyle: row.progressMarkerStyle } : {}),
 								},
 						{ label: parseHexColor(row.labelColor), value: parseHexColor(row.valueColor) },
+						columns,
+						segmentsOf(row),
 					),
 				)
 			: panel.rows
