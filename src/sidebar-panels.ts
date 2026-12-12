@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { parseHexColor } from "./palette.js";
 import { isRecord, sanitizeInline } from "./text.js";
 import type {
 	BuiltinSidebarPanelId,
@@ -114,8 +115,7 @@ export interface SidebarPanelKeyValueRow {
 	progressGradient?: readonly string[];
 }
 
-const HEX_COLOR = /^#[0-9a-f]{6}$/i;
-const isHexColor = (value: unknown): value is string => typeof value === "string" && HEX_COLOR.test(value);
+const isHexColor = (value: unknown): value is string => parseHexColor(value) !== undefined;
 const colorField = <K extends string>(key: K, value: unknown): Partial<Record<K, string>> =>
 	isHexColor(value) ? ({ [key]: value.toLowerCase() } as Record<K, string>) : {};
 

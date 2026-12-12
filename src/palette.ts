@@ -129,20 +129,21 @@ export function paintRgb([red, green, blue]: Rgb, text: string): string {
 
 export function createPalette(theme: PaletteTheme, colorEnabled: boolean): AtelierPalette {
 	const tinted = colorEnabled && Boolean(theme.name);
+	const paint = (role: PaletteRole, text: string): string => {
+		if (!colorEnabled) return theme.fg(NO_COLOR_ROLES.has(role) ? role : "text", text);
+		if (!theme.name) return theme.fg(UNNAMED_THEME[role], text);
+		return paintRgb(PALETTE_RGB[role], text);
+	};
 	return {
 		colorEnabled,
 		tinted,
-		paint(role, text) {
-			if (!colorEnabled) return theme.fg(NO_COLOR_ROLES.has(role) ? role : "text", text);
-			if (!theme.name) return theme.fg(UNNAMED_THEME[role], text);
-			return paintRgb(PALETTE_RGB[role], text);
-		},
+		paint,
 		paintTint(role, text, strength) {
 			if (!tinted) return theme.fg("dim", text);
 			return paintRgb(tintRgb(role, strength), text);
 		},
 		paintColor(color, fallback, text) {
-			if (!color || !tinted) return this.paint(fallback, text);
+			if (!color || !tinted) return paint(fallback, text);
 			return paintRgb(color, text);
 		},
 	};
