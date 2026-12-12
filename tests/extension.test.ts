@@ -413,7 +413,7 @@ describe("extension registration", () => {
 				expect(rendered).toContain("vendor:missing");
 
 				// Six Sidebar settings, the missing panel, and eleven built-in panels precede the contributed one.
-				for (let index = 0; index < 18; index += 1) workspace?.handleInput("\u001b[B");
+				for (let index = 0; index < 19; index += 1) workspace?.handleInput("\u001b[B");
 				const focusedRendered = workspace?.render(120).join("\n") ?? "";
 				expect(focusedRendered).toContain("Queue title");
 				expect(focusedRendered).toContain("unavailable");

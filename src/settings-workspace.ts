@@ -25,6 +25,7 @@ import type {
 	SegmentId,
 	SessionDisplayOverride,
 	SidebarAnchor,
+	SidebarMeters,
 	SidebarPanelId,
 	SidebarPanelLayout,
 	SidebarStyle,
@@ -67,6 +68,7 @@ export interface SettingsPreferences {
 	setPrefillEnabled(enabled: boolean): Promise<void>;
 	setSidebarStyle(style: SidebarStyle): Promise<void>;
 	setSidebarAnchor(anchor: SidebarAnchor): Promise<void>;
+	setSidebarMeters(meters: SidebarMeters): Promise<void>;
 	setReserveSidebarToolRows(enabled: boolean): Promise<void>;
 	setShowSidebarOnStartup(enabled: boolean): Promise<void>;
 	isToolListExpanded(): boolean;
@@ -114,6 +116,7 @@ type PreferenceId =
 	| "footer"
 	| "notifications"
 	| "sidebarStyle"
+	| "sidebarMeters"
 	| "sidebarAnchor"
 	| "activityToolRows"
 	| "sidebarStartup"
@@ -164,7 +167,15 @@ const PAGE_TITLES: Record<SettingsPage, string> = {
 const PAGE_PREFERENCES: Record<SettingsPage, readonly PreferenceId[]> = {
 	general: ["font", "footer", "notifications"],
 	rail: [],
-	sidebar: ["sidebarStyle", "sidebarAnchor", "activityToolRows", "sidebarStartup", "toolList", "prefill"],
+	sidebar: [
+		"sidebarStyle",
+		"sidebarMeters",
+		"sidebarAnchor",
+		"activityToolRows",
+		"sidebarStartup",
+		"toolList",
+		"prefill",
+	],
 	recap: ["recap", "recapModel"],
 };
 
@@ -181,6 +192,7 @@ const PREFERENCE_LABELS: Record<PreferenceId, string> = {
 	footer: "Atelier footer",
 	notifications: "Notifications",
 	sidebarStyle: "Style",
+	sidebarMeters: "Meters",
 	sidebarAnchor: "Anchor",
 	activityToolRows: "Reserve tool rows",
 	sidebarStartup: "Show at startup",
@@ -195,6 +207,7 @@ const PREFERENCE_DESCRIPTIONS: Record<PreferenceId, string> = {
 	footer: "The status rail and composer. Off restores Pi's own footer and composer when Settings closes.",
 	notifications: "Notify when a run finishes.",
 	sidebarStyle: "Framed panels with lit borders, or quiet headings without frames.",
+	sidebarMeters: "Classic bars, or a green-to-red gradient bar for the Context meter.",
 	sidebarAnchor: "Stack panels from the top, or rest them on the footer so growth pushes up.",
 	activityToolRows:
 		"Activity keeps three tool rows, blank until tools run, so its height holds between runs.",
@@ -582,6 +595,8 @@ export function createSettingsWorkspace(options: SettingsWorkspaceOptions): Sett
 				return onOff(config.completionNotifications);
 			case "sidebarStyle":
 				return config.sidebarStyle === "framed" ? "Framed" : "Minimal";
+			case "sidebarMeters":
+				return config.sidebarMeters === "gradient" ? "Gradient" : "Classic";
 			case "sidebarAnchor":
 				return config.sidebarAnchor === "bottom" ? "Bottom" : "Top";
 			case "activityToolRows":
@@ -764,6 +779,8 @@ export function createSettingsWorkspace(options: SettingsWorkspaceOptions): Sett
 					return preferences.setCompletionNotifications(!config.completionNotifications);
 				case "sidebarStyle":
 					return preferences.setSidebarStyle(config.sidebarStyle === "framed" ? "minimal" : "framed");
+				case "sidebarMeters":
+					return preferences.setSidebarMeters(config.sidebarMeters === "gradient" ? "classic" : "gradient");
 				case "sidebarAnchor":
 					return preferences.setSidebarAnchor(config.sidebarAnchor === "bottom" ? "top" : "bottom");
 				case "activityToolRows":

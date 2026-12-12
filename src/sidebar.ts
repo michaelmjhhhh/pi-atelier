@@ -417,6 +417,12 @@ export interface MeterOptions {
 
 /** Lower-half blocks keep stacked meters apart; the quadrant is the half-cell step. */
 const HALF_GLYPHS = { full: "▄", partial: "▖", track: "▄" } as const;
+/** The `gradient` meter scale: green (0 %) through yellow to red (100 %). */
+const USAGE_GRADIENT: readonly Rgb[] = [
+	[0, 255, 0],
+	[255, 255, 0],
+	[255, 0, 0],
+];
 /** Ghost tracks darken the gradient toward this base. */
 const GHOST_BASE: Rgb = [26, 29, 36];
 const GHOST_STRENGTH = 0.28;
@@ -724,16 +730,26 @@ function contextSection(
 	const percent = Math.max(0, metrics.contextPercent);
 	const percentText = `${percent.toFixed(1)}%`;
 	const meterWidth = width - visibleWidth(percentText) - 1;
-	const percentage = theme.bold(palette.paint(role, percentText));
+	const gradient = config.sidebarMeters === "gradient";
+	const percentage = theme.bold(
+		gradient
+			? palette.paintColor(gradientRgb(USAGE_GRADIENT, percent / 100), role, percentText)
+			: palette.paint(role, percentText),
+	);
+	const meter: MeterOptions = gradient
+		? {
+				fraction: percent / 100,
+				style: config.sidebarStyle,
+				gradient: USAGE_GRADIENT,
+				track: "ghost",
+				shape: "half",
+			}
+		: { fraction: percent / 100, style: config.sidebarStyle };
 	const windowText = metrics.contextWindow > 0 ? formatTokens(metrics.contextWindow) : PLACEHOLDER;
 	return {
 		summary: palette.paint("muted", `${formatTokens(metrics.contextTokens)} of ${windowText}`),
 		compactSummary: palette.paint("muted", `${formatTokens(metrics.contextTokens)}/${windowText}`),
-		rows: [
-			meterWidth >= 4
-				? `${progressMeter({ fraction: percent / 100, style: config.sidebarStyle }, meterWidth, palette, role)} ${percentage}`
-				: percentage,
-		],
+		rows: [meterWidth >= 4 ? `${progressMeter(meter, meterWidth, palette, role)} ${percentage}` : percentage],
 	};
 }
 

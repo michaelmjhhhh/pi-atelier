@@ -27,7 +27,7 @@ import {
 import type { SidebarMode, SidebarStatus } from "./split-pane.js";
 import type { AtelierRuntime } from "./state.js";
 import { errorMessage, fitToWidth, isColorEnabled } from "./text.js";
-import type { AtelierConfig, SidebarAnchor, SidebarStyle } from "./types.js";
+import type { AtelierConfig, SidebarAnchor, SidebarMeters, SidebarStyle } from "./types.js";
 
 type SaveConfigPatch = typeof saveUserConfigPatch;
 type ThinkingLevel = Parameters<ExtensionAPI["setThinkingLevel"]>[0];
@@ -117,6 +117,7 @@ export function createMenuActions(
 				| "showFooter"
 				| "prefillEnabled"
 				| "sidebarStyle"
+				| "sidebarMeters"
 				| "sidebarAnchor"
 				| "reserveSidebarToolRows"
 				| "sessionRecap"
@@ -238,6 +239,15 @@ export function createMenuActions(
 				{
 					saved: `Sidebar style: ${sidebarStyleLabel(style)}`,
 					failed: "Sidebar style changed for this session but could not be saved",
+				},
+				false,
+			),
+		setSidebarMeters: (meters: SidebarMeters): Promise<void> =>
+			persistPreference(
+				{ sidebarMeters: meters },
+				{
+					saved: `Sidebar meters: ${meters === "gradient" ? "Gradient" : "Classic"}`,
+					failed: "Sidebar meters changed for this session but could not be saved",
 				},
 				false,
 			),
@@ -459,6 +469,7 @@ export async function openSettingsWorkspace(
 						setPrefillEnabled: actions.setPrefillEnabled,
 						setSidebarStyle: actions.setSidebarStyle,
 						setSidebarAnchor: actions.setSidebarAnchor,
+						setSidebarMeters: actions.setSidebarMeters,
 						setReserveSidebarToolRows: actions.setReserveSidebarToolRows,
 						setShowSidebarOnStartup: actions.setShowSidebarOnStartup,
 						isToolListExpanded: () => sidebar.isToolListExpanded(),
