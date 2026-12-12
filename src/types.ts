@@ -16,6 +16,8 @@ export type BuiltinSidebarPanelId = (typeof BUILTIN_SIDEBAR_PANEL_IDS)[number];
 /** Framed panels with state-lit borders, or frameless headings for a quieter Sidebar. */
 export type SidebarStyle = "framed" | "minimal";
 /** Which edge of the viewport the panel stack rests against. */
+/** `gradient`: the built-in Context meter uses a green→yellow→red, half-height bar with a ghost track. */
+export type SidebarMeters = "classic" | "gradient";
 export type SidebarAnchor = "top" | "bottom";
 /** Stable namespaced IDs are used by contributed panels. */
 export type ContributedSidebarPanelId = `${string}:${string}`;
@@ -96,6 +98,7 @@ export interface AtelierConfig extends DisplaySettings {
 	/** Sidebar width in columns when a session starts. */
 	sidebarWidth: number;
 	sidebarStyle: SidebarStyle;
+	sidebarMeters: SidebarMeters;
 	sidebarAnchor: SidebarAnchor;
 	/** Activity keeps its tool rows filled with placeholders, so its height holds from run to run. */
 	reserveSidebarToolRows: boolean;

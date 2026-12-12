@@ -1578,3 +1578,24 @@ describe("contributed headings and sparklines", () => {
 		expect(row?.raw).toContain("\u001b[38;2;255;255;255m█");
 	});
 });
+
+describe("sidebar meters setting", () => {
+	const contextRow = (config: typeof DEFAULT_CONFIG, color: boolean) => {
+		const lines = renderSidebarLines(snapshot(), config, theme, 44, 60, { colorEnabled: color, now: 0 });
+		return lines.find((line) => stripAnsi(line).includes("8.1%")) ?? "";
+	};
+
+	it("keeps the classic Context meter by default", () => {
+		expect(DEFAULT_CONFIG.sidebarMeters).toBe("classic");
+		expect(contentRows([contextRow(DEFAULT_CONFIG, true)])[0]).toMatch(/^█*[▏▎▍▌▋▊▉]?░+ 8\.1%$/);
+	});
+
+	it("draws the Context meter as a half-height gradient bar with a level-colored percentage", () => {
+		const gradient = { ...DEFAULT_CONFIG, sidebarMeters: "gradient" as const };
+		const raw = contextRow(gradient, true);
+		expect(contentRows([raw])[0]).toMatch(/^▄+ 8\.1%$/);
+		// 8.1 % on green (0 %) → yellow (50 %): mostly green.
+		expect(raw).toMatch(/\u001b\[38;2;41;255;0m[^\u001b]*8\.1%/);
+		expect(contentRows([contextRow(gradient, false)])[0]).toMatch(/^[▄▖]+ 8\.1%$/);
+	});
+});

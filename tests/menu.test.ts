@@ -260,6 +260,27 @@ describe("Control Center presentation", () => {
 		expect(requestAllRenders).toHaveBeenCalled();
 	});
 
+	it("toggles and persists Sidebar meters from Settings", async () => {
+		const h = harness();
+		const components: any[] = [];
+		await openSettingsWorkspace(
+			h.pi as never,
+			contextWithSelections([], { columns: 140, rows: 42 }, components) as never,
+			h.runtime as never,
+			"/tmp/user.json",
+			sidebarControls(),
+			undefined,
+			h.savePatch,
+			{ page: "sidebar" },
+		);
+		const workspace = components[0] as { handleInput(data: string): void };
+		workspace.handleInput("\u001b[B");
+		workspace.handleInput("\r");
+
+		expect(h.runtime.getConfig().sidebarMeters).toBe("gradient");
+		expect(h.savePatch).toHaveBeenCalledWith("/tmp/user.json", { sidebarMeters: "gradient" });
+	});
+
 	it("toggles and persists Sidebar startup from Settings", async () => {
 		const h = harness();
 		const components: any[] = [];
@@ -274,7 +295,7 @@ describe("Control Center presentation", () => {
 			{ page: "sidebar" },
 		);
 		const workspace = components[0] as { handleInput(data: string): void };
-		for (let index = 0; index < 3; index += 1) workspace.handleInput("\u001b[B");
+		for (let index = 0; index < 4; index += 1) workspace.handleInput("\u001b[B");
 		workspace.handleInput("\r");
 
 		expect(h.runtime.getConfig().showSidebarOnStartup).toBe(false);

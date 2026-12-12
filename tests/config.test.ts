@@ -73,6 +73,22 @@ describe("configuration validation", () => {
 		).toBe("minimal");
 	});
 
+	it("parses the user-only sidebar meters", () => {
+		expect(DEFAULT_CONFIG.sidebarMeters).toBe("classic");
+		expect(validateConfig({ sidebarMeters: "gradient" }).config.sidebarMeters).toBe("gradient");
+		const invalid = validateConfig({ sidebarMeters: "rainbow" });
+		expect(invalid.config.sidebarMeters).toBe("classic");
+		expect(invalid.warnings).toContain("Unknown sidebarMeters: rainbow");
+		expect(validateConfig({ sidebarMeters: 1 }).warnings).toContain("sidebarMeters must be a string");
+		expect(
+			resolveConfig({ user: { sidebarMeters: "gradient" }, project: { sidebarMeters: "classic" } }).config
+				.sidebarMeters,
+		).toBe("gradient");
+		expect(resolveConfig({ user: {}, project: { sidebarMeters: "gradient" } }).config.sidebarMeters).toBe(
+			"classic",
+		);
+	});
+
 	it("parses the user-only sidebar anchor", () => {
 		expect(DEFAULT_CONFIG.sidebarAnchor).toBe("top");
 		expect(validateConfig({ sidebarAnchor: "bottom" }).config.sidebarAnchor).toBe("bottom");
