@@ -113,6 +113,14 @@ export interface SidebarPanelKeyValueRow {
 	 * color at its own position, so a fuller bar reaches further along the gradient. Invalid lists are ignored.
 	 */
 	progressGradient?: readonly string[];
+	/** `ghost`: the track shows the gradient darkened, so the whole scale stays visible. Needs a gradient. */
+	progressTrack?: "ghost";
+	/** `half`: lower-half blocks in half-cell steps, which keep stacked meters visually apart. */
+	progressShape?: "half";
+	/** Optional tick at this finite fraction (0–1) of the track, e.g. elapsed time in a quota window. */
+	progressMarker?: number;
+	/** `lit`: with a ghost track, light the track up to the marker; a faint cap only where the fill covers it. */
+	progressMarkerStyle?: "cap" | "lit";
 }
 
 const isHexColor = (value: unknown): value is string => parseHexColor(value) !== undefined;
@@ -333,6 +341,17 @@ function sanitizeKeyValues(value: unknown): SidebarPanelKeyValueRow[] | undefine
 			row.progressGradient.length <= 8 &&
 			row.progressGradient.every(isHexColor)
 				? { progressGradient: row.progressGradient.map((stop: string) => stop.toLowerCase()) }
+				: {}),
+			...(row.progressTrack === "ghost" ? { progressTrack: "ghost" as const } : {}),
+			...(row.progressShape === "half" ? { progressShape: "half" as const } : {}),
+			...(typeof row.progressMarker === "number" &&
+			Number.isFinite(row.progressMarker) &&
+			row.progressMarker >= 0 &&
+			row.progressMarker <= 1
+				? { progressMarker: row.progressMarker }
+				: {}),
+			...(row.progressMarkerStyle === "cap" || row.progressMarkerStyle === "lit"
+				? { progressMarkerStyle: row.progressMarkerStyle }
 				: {}),
 		});
 	}

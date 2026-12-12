@@ -13,6 +13,8 @@ import {
 } from "../src/sidebar.js";
 import { DEFAULT_SIDEBAR_WIDTH } from "../src/split-pane.js";
 import { type AtelierState } from "../src/types.js";
+import { mixRgb, type Rgb } from "../src/palette.js";
+import { type SidebarPanelKeyValueRow } from "../src/sidebar-panels.js";
 
 const stripAnsi = (text: string) => text.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
 
@@ -1332,5 +1334,98 @@ describe("todos panel", () => {
 		);
 		expect(lines.join("")).not.toContain("[31m");
 		expect(contentRows(lines)).toContain("○ Taskred");
+	});
+});
+
+describe("contributed meter shapes", () => {
+	const onlyLimits = {
+		...DEFAULT_CONFIG,
+		sidebarPanelLayout: [
+			{ id: "vendor:limits" as const, visible: true },
+			...DEFAULT_CONFIG.sidebarPanelLayout.map((entry) => ({ ...entry, visible: false })),
+		],
+	};
+	/** The raw (ANSI) line of a one-row contributed panel, and its text without the frame. */
+	function meterRow(row: Partial<SidebarPanelKeyValueRow>, color = true) {
+		const lines = renderSidebarLines(
+			{
+				...snapshot(),
+				sidebarPanels: [
+					{
+						id: "vendor:limits",
+						title: "Limits",
+						rows: [{ text: "fallback" }],
+						keyValues: [{ label: "5h", value: "50%", ...row }],
+						source: "vendor",
+					},
+				],
+			},
+			onlyLimits,
+			theme,
+			44,
+			30,
+			{ colorEnabled: color, now: 0 },
+		);
+		const raw = lines.find((line) => stripAnsi(line).includes("5h")) ?? "";
+		return { raw, text: contentRows([raw])[0] ?? "" };
+	}
+	const foregrounds = (raw: string): Rgb[] =>
+		[...raw.matchAll(/\u001b\[38;2;(\d+);(\d+);(\d+)m/g)].map((match) => [
+			Number(match[1]),
+			Number(match[2]),
+			Number(match[3]),
+		]);
+	const GREEN = ["#00ff00", "#00ff00"];
+
+	it("leaves rows without shape fields exactly as before", () => {
+		expect(meterRow({ progress: 0.5, progressMarkerStyle: "lit" }).raw).toBe(meterRow({ progress: 0.5 }).raw);
+		expect(meterRow({ progress: 0.5, progressGradient: GREEN }).text).toMatch(/^5h █+[▏▎▍▌▋▊▉]?░+ 50%$/);
+	});
+
+	it("draws half-height meters with lower-half blocks, and plain blocks without color", () => {
+		expect(meterRow({ progress: 0.5, progressShape: "half" }).text).toMatch(/^5h [▄▖]+ 50%$/);
+		expect(meterRow({ progress: 0.5, progressShape: "half" }, false).text).toBe(
+			meterRow({ progress: 0.5 }, false).text,
+		);
+	});
+
+	it("ignores a ghost track without a gradient, and paints the darkened gradient across the track with one", () => {
+		expect(meterRow({ progress: 0.5, progressTrack: "ghost" }).text).toBe(meterRow({ progress: 0.5 }).text);
+		const { raw } = meterRow({ progress: 0.5, progressTrack: "ghost", progressGradient: GREEN });
+		const colors = foregrounds(raw).map((rgb) => rgb.join(","));
+		expect(colors).toContain("0,255,0");
+		expect(colors).toContain(mixRgb([0, 255, 0], [26, 29, 36], 0.28).join(","));
+	});
+
+	it("marks a position with a tick, or a two-color cap on half-height gradient meters", () => {
+		const plain = meterRow({ progress: 0.25, progressMarker: 0.75 }, false).text;
+		expect(plain).toMatch(/^5h █+[▏▎▍▌▋▊▉]?░+│░+ 50%$/);
+		const { raw, text } = meterRow({
+			progress: 0.5,
+			progressMarker: 0.25,
+			progressShape: "half",
+			progressTrack: "ghost",
+			progressGradient: GREEN,
+		});
+		expect(text).toContain("▀");
+		expect(raw).toMatch(/\u001b\[48;2;0;255;0m\u001b\[38;2;214;218;226m▀/);
+	});
+
+	it("lights a ghost track up to a lit marker", () => {
+		const { raw } = meterRow({
+			progress: 0.25,
+			progressMarker: 0.75,
+			progressMarkerStyle: "lit",
+			progressTrack: "ghost",
+			progressGradient: GREEN,
+		});
+		const colors = foregrounds(raw).map((rgb) => rgb.join(","));
+		const lit = mixRgb([0, 255, 0], [26, 29, 36], 0.55).join(",");
+		const unlit = mixRgb([0, 255, 0], [26, 29, 36], 0.18).join(",");
+		expect(colors.indexOf("0,255,0")).toBeLessThan(colors.indexOf(lit));
+		expect(colors.lastIndexOf(lit)).toBeLessThan(colors.indexOf(unlit));
+		expect(
+			meterRow({ progress: 0.25, progressMarker: 0.75, progressMarkerStyle: "lit" }, false).text,
+		).toMatch(/^5h █+[▏▎▍▌▋▊▉]?░+│░+ 50%$/);
 	});
 });

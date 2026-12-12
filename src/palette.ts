@@ -91,6 +91,8 @@ export interface AtelierPalette {
 	paintTint(role: PaletteRole, text: string, strength?: number): string;
 	/** An exact color from a contributor; the role on unnamed themes and with color disabled. */
 	paintColor(color: Rgb | undefined, fallback: PaletteRole, text: string): string;
+	/** Exact foreground and background in one cell; the role alone on unnamed themes and with color disabled. */
+	paintColors(foreground: Rgb, background: Rgb, fallback: PaletteRole, text: string): string;
 }
 
 /** `#rrggbb` to RGB; undefined for anything else. */
@@ -118,8 +120,12 @@ export function gradientRgb(stops: readonly Rgb[], position: number): Rgb {
 const TINT_BASE: Rgb = [92, 96, 102];
 
 function tintRgb(role: PaletteRole, strength = 0.4): Rgb {
-	const mix = (index: 0 | 1 | 2) =>
-		Math.round(TINT_BASE[index] + (PALETTE_RGB[role][index] - TINT_BASE[index]) * strength);
+	return mixRgb(PALETTE_RGB[role], TINT_BASE, strength);
+}
+
+/** `strength` of `color` over `base`: 0 is the base, 1 is the color. */
+export function mixRgb(color: Rgb, base: Rgb, strength: number): Rgb {
+	const mix = (channel: 0 | 1 | 2) => Math.round(base[channel] + (color[channel] - base[channel]) * strength);
 	return [mix(0), mix(1), mix(2)];
 }
 
@@ -145,6 +151,11 @@ export function createPalette(theme: PaletteTheme, colorEnabled: boolean): Ateli
 		paintColor(color, fallback, text) {
 			if (!color || !tinted) return paint(fallback, text);
 			return paintRgb(color, text);
+		},
+		paintColors(foreground, background, fallback, text) {
+			if (!tinted) return paint(fallback, text);
+			const [red, green, blue] = background;
+			return `\u001b[48;2;${red};${green};${blue}m${paintRgb(foreground, text)}\u001b[49m`;
 		},
 	};
 }

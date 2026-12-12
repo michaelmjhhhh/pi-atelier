@@ -329,6 +329,29 @@ Invalid colors are ignored without dropping the row, and older hosts ignore the 
   progressGradient: ["#00ff00", "#ffff00", "#ff0000"], valueRole: "caution" }
 ```
 
+Optional meter shape, for stacked meters and time-based limits:
+
+- `progressShape: "half"` draws lower-half blocks in half-cell steps, so meters stacked on
+  consecutive rows stay visually apart.
+- `progressTrack: "ghost"` paints the empty part of the track with the `progressGradient`
+  darkened, so the whole scale stays visible. It needs a gradient and is ignored without one.
+- `progressMarker` (a finite fraction from `0` to `1`) marks a position on the track, such as
+  how much of a quota window has elapsed: a `│` tick, or a two-color cap on half-height gradient
+  meters.
+- `progressMarkerStyle: "lit"` (with a ghost track) lights the track up to the marker instead of
+  drawing a tick, and shows a faint cap only where the fill already covers the marker. The
+  default is `"cap"`.
+
+Without color (`NO_COLOR`), half-height meters keep the plain filled/empty blocks and every
+marker is a `│` tick. Rows without these fields render exactly as before. Invalid values are ignored without dropping
+the row; older hosts ignore the fields.
+
+```ts
+{ label: "5h", value: "53%", progress: 0.53, progressMarker: 0.25,
+  progressShape: "half", progressTrack: "ghost", progressMarkerStyle: "lit",
+  progressGradient: ["#00ff00", "#ffff00", "#ff0000"] }
+```
+
 - Panel IDs are namespaced (`vendor:name`).
 - New panels start hidden; enable them in **Settings → Sidebar**.
 - Titles and rows are plain text. Terminal sequences are stripped and oversized payloads are rejected (see the exported `SIDEBAR_PANEL_MAX_*` limits).
