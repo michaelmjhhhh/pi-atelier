@@ -15,9 +15,9 @@ export type Density = (typeof DENSITIES)[number];
 export type BuiltinSidebarPanelId = (typeof BUILTIN_SIDEBAR_PANEL_IDS)[number];
 /** Framed panels with state-lit borders, or frameless headings for a quieter Sidebar. */
 export type SidebarStyle = "framed" | "minimal";
-/** Which edge of the viewport the panel stack rests against. */
 /** `gradient`: the built-in Context meter uses a green→yellow→red, half-height bar with a ghost track. */
 export type SidebarMeters = "classic" | "gradient";
+/** Which edge of the viewport the panel stack rests against. */
 export type SidebarAnchor = "top" | "bottom";
 /** Stable namespaced IDs are used by contributed panels. */
 export type ContributedSidebarPanelId = `${string}:${string}`;

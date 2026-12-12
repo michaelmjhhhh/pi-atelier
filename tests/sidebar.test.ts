@@ -1596,6 +1596,7 @@ describe("sidebar meters setting", () => {
 		expect(contentRows([raw])[0]).toMatch(/^▄+ 8\.1%$/);
 		// 8.1 % on green (0 %) → yellow (50 %): mostly green.
 		expect(raw).toMatch(/\u001b\[38;2;41;255;0m[^\u001b]*8\.1%/);
-		expect(contentRows([contextRow(gradient, false)])[0]).toMatch(/^[▄▖]+ 8\.1%$/);
+		// Without color, half blocks cannot tell fill from track, so the meter keeps its plain blocks.
+		expect(contextRow(gradient, false)).toBe(contextRow(DEFAULT_CONFIG, false));
 	});
 });
