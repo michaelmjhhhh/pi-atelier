@@ -95,6 +95,53 @@ describe("sidebar contribution protocol", () => {
 		]);
 	});
 
+	it("keeps valid meter shape options and drops invalid ones without losing rows", () => {
+		const registry = disposeAfterTest(createSidebarPanelRegistry());
+		registry.handleEvent(
+			registration("vendor", 1, {
+				id: "vendor:limits",
+				title: "Limits",
+				rows: ["fallback"],
+				keyValues: [
+					{
+						label: "5h",
+						value: "53%",
+						progress: 0.53,
+						progressTrack: "ghost",
+						progressShape: "half",
+						progressMarker: 0.25,
+						progressMarkerStyle: "lit",
+					},
+					{
+						label: "7d",
+						value: "1%",
+						progress: 0.01,
+						progressTrack: "solid",
+						progressShape: "round",
+						progressMarker: 1.5,
+						progressMarkerStyle: "glow",
+					},
+					{ label: "1mo", value: "9%", progressMarker: Number.NaN },
+					{ label: "x", value: "y", progressMarker: -0.1, progressMarkerStyle: "cap" },
+				],
+			}),
+		);
+		expect(registry.get("vendor:limits")?.keyValues).toEqual([
+			{
+				label: "5h",
+				value: "53%",
+				progress: 0.53,
+				progressTrack: "ghost",
+				progressShape: "half",
+				progressMarker: 0.25,
+				progressMarkerStyle: "lit",
+			},
+			{ label: "7d", value: "1%", progress: 0.01 },
+			{ label: "1mo", value: "9%" },
+			{ label: "x", value: "y", progressMarkerStyle: "cap" },
+		]);
+	});
+
 	it("detects color-only changes on plain rows", () => {
 		const { events } = eventTransport();
 		const panel = (color: string) => ({

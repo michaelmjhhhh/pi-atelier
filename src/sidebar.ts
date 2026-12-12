@@ -15,6 +15,7 @@ import {
 	type AtelierPalette,
 	createPalette,
 	gradientRgb,
+	mixRgb,
 	type PaletteRole,
 	parseHexColor,
 	type Rgb,
@@ -255,7 +256,7 @@ function labeledRow(
 	palette: AtelierPalette,
 	role: PaletteRole = "primary",
 	labelRole: PaletteRole = "muted",
-	progress?: { fraction: number; style: SidebarStyle; gradient?: readonly Rgb[] },
+	progress?: MeterOptions,
 	colors: { label?: Rgb | undefined; value?: Rgb | undefined } = {},
 ): string {
 	const left = truncateToWidth(label, Math.min(LABEL_COLUMN_WIDTH, Math.max(0, width - 8)), "…");
@@ -264,7 +265,7 @@ function labeledRow(
 	const paintedLeft = palette.paintColor(colors.label, labelRole, left);
 	const paintedRight = palette.paintColor(colors.value, role, right);
 	if (progress !== undefined && meterWidth >= 4) {
-		return `${paintedLeft} ${progressMeter(progress.fraction * 100, meterWidth, palette, role, progress.style, progress.gradient)} ${paintedRight}`;
+		return `${paintedLeft} ${progressMeter(progress, meterWidth, palette, role)} ${paintedRight}`;
 	}
 	return truncateToWidth(
 		`${paintedLeft}${" ".repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(right)))}${paintedRight}`,
@@ -284,31 +285,120 @@ const METER_GLYPHS: Record<SidebarStyle, { full: string; partial: string; track:
 	minimal: { full: "━", partial: "╸", track: "─" },
 };
 
+export interface MeterOptions {
+	fraction: number;
+	style: SidebarStyle;
+	gradient?: readonly Rgb[];
+	track?: "ghost";
+	shape?: "half";
+	marker?: number;
+	/**
+	 * `cap` (default): a bright cap at the marker. `lit` (ghost tracks): the track is lit up to the marker,
+	 * and a faint cap shows the marker only where the fill already covers it.
+	 */
+	markerStyle?: "cap" | "lit";
+}
+
+/** Lower-half blocks keep stacked meters apart; the quadrant is the half-cell step. */
+const HALF_GLYPHS = { full: "▄", partial: "▖", track: "▄" } as const;
+/** Ghost tracks darken the gradient toward this base. */
+const GHOST_BASE: Rgb = [26, 29, 36];
+const GHOST_STRENGTH = 0.28;
+/** `lit` marker style: track strength up to the marker and after it. */
+const LIT_STRENGTH = 0.55;
+const UNLIT_STRENGTH = 0.18;
+const MARKER_COLOR: Rgb = [214, 218, 226];
+const FAINT_MARKER_COLOR: Rgb = [96, 104, 120];
+/** Eighth steps; the boundary cell blends fill and track colors instead of a partial glyph. */
+const BLEND_STEPS = 8;
+
 function progressMeter(
-	percent: number,
+	meter: MeterOptions,
 	meterWidth: number,
 	palette: AtelierPalette,
 	role: PaletteRole,
-	style: SidebarStyle,
-	gradient?: readonly Rgb[],
 ): string {
-	const glyphs = METER_GLYPHS[style];
-	const steps = glyphs.partial.length + 1;
+	const percent = meter.fraction * 100;
+	const gradient =
+		meter.gradient && meter.gradient.length >= 2 && palette.tinted ? meter.gradient : undefined;
+	const markerCell =
+		meter.marker === undefined ? -1 : Math.min(meterWidth - 1, Math.floor(meter.marker * meterWidth));
+	if (meter.track === undefined && meter.shape === undefined && markerCell < 0) {
+		// The plain meter (also the gradient one): unchanged for rows without the shape fields.
+		const glyphs = METER_GLYPHS[meter.style];
+		const steps = glyphs.partial.length + 1;
+		const units = Math.min(
+			meterWidth * steps,
+			Math.max(percent > 0 ? 1 : 0, Math.round((percent * meterWidth * steps) / 100)),
+		);
+		const full = Math.floor(units / steps);
+		const partial = units % steps;
+		const fill = glyphs.full.repeat(full) + (partial ? (glyphs.partial[partial - 1] ?? "") : "");
+		const track = palette.paint("dim", glyphs.track.repeat(meterWidth - full - (partial ? 1 : 0)));
+		if (!gradient) return `${palette.paint(role, fill)}${track}`;
+		// Each filled cell takes the color at its own position on the whole track.
+		let painted = "";
+		for (const [cell, glyph] of Array.from(fill).entries()) {
+			painted += palette.paintColor(gradientRgb(gradient, (cell + 0.5) / meterWidth), role, glyph);
+		}
+		return `${painted}${track}`;
+	}
+	const ghostTrack = gradient !== undefined && meter.track === "ghost";
+	const half = meter.shape === "half";
+	const glyphs = half ? HALF_GLYPHS : METER_GLYPHS[meter.style];
+	// A half-height meter over a ghost track blends its boundary cell; other meters use partial glyphs.
+	const blended = half && ghostTrack;
+	const steps = blended ? BLEND_STEPS : glyphs.partial.length + 1;
 	const units = Math.min(
 		meterWidth * steps,
 		Math.max(percent > 0 ? 1 : 0, Math.round((percent * meterWidth * steps) / 100)),
 	);
 	const full = Math.floor(units / steps);
 	const partial = units % steps;
-	const fill = glyphs.full.repeat(full) + (partial ? (glyphs.partial[partial - 1] ?? "") : "");
-	const track = palette.paint("dim", glyphs.track.repeat(meterWidth - full - (partial ? 1 : 0)));
-	if (!gradient || gradient.length < 2 || !palette.tinted) return `${palette.paint(role, fill)}${track}`;
-	// Each filled cell takes the color at its own position on the whole track.
+	const trackGlyph = ghostTrack && !half && meter.style === "framed" ? "█" : glyphs.track;
+	const lit = ghostTrack && meter.markerStyle === "lit";
 	let painted = "";
-	for (const [cell, glyph] of Array.from(fill).entries()) {
-		painted += palette.paintColor(gradientRgb(gradient, (cell + 0.5) / meterWidth), role, glyph);
+	for (let cell = 0; cell < meterWidth; cell++) {
+		const color = gradient ? gradientRgb(gradient, (cell + 0.5) / meterWidth) : undefined;
+		const strength = lit
+			? markerCell >= 0 && cell <= markerCell
+				? LIT_STRENGTH
+				: UNLIT_STRENGTH
+			: GHOST_STRENGTH;
+		const ghost = ghostTrack && color ? mixRgb(color, GHOST_BASE, strength) : undefined;
+		// What this cell shows without a marker: fill, boundary, or track.
+		let glyph: string;
+		let cellColor: Rgb | undefined;
+		let cellRole: PaletteRole = role;
+		if (cell < full) {
+			glyph = glyphs.full;
+			cellColor = color;
+		} else if (cell === full && partial > 0) {
+			if (blended && color && ghost) {
+				glyph = glyphs.full;
+				cellColor = mixRgb(color, ghost, partial / steps);
+			} else {
+				glyph = glyphs.partial[partial - 1] ?? "";
+				cellColor = color;
+			}
+		} else {
+			glyph = trackGlyph;
+			cellColor = ghost;
+			cellRole = "dim";
+		}
+		if (cell !== markerCell || (lit && cell >= full)) {
+			// A lit marker inside the track is the lit band's end; it needs no glyph.
+			painted += cellColor ? palette.paintColor(cellColor, cellRole, glyph) : palette.paint(cellRole, glyph);
+		} else if (lit && cellColor) {
+			painted += palette.paintColors(FAINT_MARKER_COLOR, cellColor, "muted", "▀");
+		} else if (half && cellColor && palette.tinted) {
+			// A cap on top of the bar: the upper half is the marker, the lower half keeps the bar's color.
+			painted += palette.paintColors(MARKER_COLOR, cellColor, "muted", "▀");
+		} else {
+			painted += palette.paint(cell < full ? "primary" : "muted", "│");
+		}
 	}
-	return `${painted}${track}`;
+	return painted;
 }
 
 /** The run time, with the "last run" or "Turn N" context that leads it when there is room. */
@@ -527,7 +617,7 @@ function contextSection(
 		compactSummary: palette.paint("muted", `${formatTokens(metrics.contextTokens)}/${windowText}`),
 		rows: [
 			meterWidth >= 4
-				? `${progressMeter(percent, meterWidth, palette, role, config.sidebarStyle)} ${percentage}`
+				? `${progressMeter({ fraction: percent / 100, style: config.sidebarStyle }, meterWidth, palette, role)} ${percentage}`
 				: percentage,
 		],
 	};
@@ -546,7 +636,12 @@ function prefillRows(
 	const percentText = config.prefillViews.includes("percent") ? `${Math.round(prefill.percent * 100)}%` : "";
 	const percentWidth = percentText ? visibleWidth(percentText) : 0;
 	const meterWidth = Math.max(0, width - percentWidth - (percentText ? 1 : 0));
-	const meter = progressMeter(prefill.percent * 100, meterWidth, palette, "working", config.sidebarStyle);
+	const meter = progressMeter(
+		{ fraction: prefill.percent, style: config.sidebarStyle },
+		meterWidth,
+		palette,
+		"working",
+	);
 	const percentage = theme.bold(palette.paint("working", percentText));
 	return [
 		percentText && meterWidth > 0 ? `${meter} ${percentage}` : percentText || meter,
@@ -1554,6 +1649,10 @@ export function renderSidebarLines(
 									fraction: row.progress,
 									style,
 									...(row.progressGradient ? { gradient: hexStops(row.progressGradient) } : {}),
+									...(row.progressTrack ? { track: row.progressTrack } : {}),
+									...(row.progressShape ? { shape: row.progressShape } : {}),
+									...(row.progressMarker !== undefined ? { marker: row.progressMarker } : {}),
+									...(row.progressMarkerStyle ? { markerStyle: row.progressMarkerStyle } : {}),
 								},
 						{ label: parseHexColor(row.labelColor), value: parseHexColor(row.valueColor) },
 					),
@@ -1633,6 +1732,7 @@ function renderSidebarError(error: unknown, width: number, height: number, resiz
 		paint: (_role, text) => text,
 		paintTint: (_role, text) => text,
 		paintColor: (_color, _role, text) => text,
+		paintColors: (_fg, _bg, _role, text) => text,
 	};
 	return renderDock(["Sidebar unavailable", detail], safeWidth, safeHeight, plain, resizing);
 }

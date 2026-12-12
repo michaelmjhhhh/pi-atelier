@@ -91,6 +91,8 @@ export interface AtelierPalette {
 	paintTint(role: PaletteRole, text: string, strength?: number): string;
 	/** An exact color from a contributor; the role on unnamed themes and with color disabled. */
 	paintColor(color: Rgb | undefined, fallback: PaletteRole, text: string): string;
+	/** Exact foreground and background in one cell; the role alone on unnamed themes and with color disabled. */
+	paintColors(foreground: Rgb, background: Rgb, fallback: PaletteRole, text: string): string;
 }
 
 /** `#rrggbb` to RGB; undefined for anything else. */
@@ -123,6 +125,12 @@ function tintRgb(role: PaletteRole, strength = 0.4): Rgb {
 	return [mix(0), mix(1), mix(2)];
 }
 
+/** `strength` of `color` over `base`: 0 is the base, 1 is the color. */
+export function mixRgb(color: Rgb, base: Rgb, strength: number): Rgb {
+	const mix = (channel: 0 | 1 | 2) => Math.round(base[channel] + (color[channel] - base[channel]) * strength);
+	return [mix(0), mix(1), mix(2)];
+}
+
 export function paintRgb([red, green, blue]: Rgb, text: string): string {
 	return `\u001b[38;2;${red};${green};${blue}m${text}\u001b[39m`;
 }
@@ -145,6 +153,11 @@ export function createPalette(theme: PaletteTheme, colorEnabled: boolean): Ateli
 		paintColor(color, fallback, text) {
 			if (!color || !tinted) return paint(fallback, text);
 			return paintRgb(color, text);
+		},
+		paintColors(foreground, background, fallback, text) {
+			if (!tinted) return this.paint(fallback, text);
+			const [red, green, blue] = background;
+			return `\u001b[48;2;${red};${green};${blue}m${paintRgb(foreground, text)}\u001b[49m`;
 		},
 	};
 }
