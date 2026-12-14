@@ -10,6 +10,7 @@
 - Add optional value columns to contributed Sidebar panels: `valueSegments` (up to six, each with an optional `#rrggbb` color) are right-aligned across a panel's meter rows and across plain rows with the same number of columns. In panels that use them, meters also share label and value widths; other panels keep their layout ([#145](https://github.com/michaelmjhhhh/pi-atelier/issues/145)).
 - Add section headings (`heading: true`, optional `ruleColor`) and sparklines (`sparkline`: 2–96 values from 0 to 1 or `null`, colored by level with `progressGradient`) to contributed Sidebar panels ([#145](https://github.com/michaelmjhhhh/pi-atelier/issues/145)).
 - Add **Settings → Sidebar → Meters**: **Gradient** draws the Context meter as a half-height green→yellow→red bar over a darkened track; **Classic** stays the default. Saved as the user-only `sidebarMeters` ([#145](https://github.com/michaelmjhhhh/pi-atelier/issues/145)).
+- Fix **Reserve tool rows** so Activity no longer grows when tools start, finish, or run in parallel. Running and recent tools share three rows, and the completed-tool count has its own reserved slot ([#138](https://github.com/michaelmjhhhh/pi-atelier/issues/138)).
 
 ## 0.22.0 — 2026-11-26
 

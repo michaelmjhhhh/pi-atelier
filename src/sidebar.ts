@@ -105,7 +105,7 @@ const LABEL_COLUMN_WIDTH = 12;
 const SIDEBAR_ANIMATION_INTERVAL_MS = 1_000;
 /** Running tools listed during a turn; the rest are counted. */
 const MAX_ACTIVE_TOOLS = 3;
-/** Tool rows Activity keeps when they are reserved: as many as the recent tools it lists. */
+/** Reserved detail rows, shared by running and recent tools (including running overflow). */
 const RESERVED_TOOL_ROWS = 3;
 /** Changed files listed before the rest are counted. */
 const MAX_LISTED_FILES = 5;
@@ -1252,28 +1252,30 @@ function activityGroups(
 		.map((tool, index) => ({ index, tool }))
 		.sort((left, right) => left.tool.startedAt - right.tool.startedAt || left.index - right.index)
 		.map(({ tool }) => tool);
+	let activeLimit = reserveToolRows ? RESERVED_TOOL_ROWS : MAX_ACTIVE_TOOLS;
+	// When reserved, the running overflow count uses one of the detail rows.
+	if (reserveToolRows && sortedActive.length > activeLimit) activeLimit -= 1;
 	// The newest running tools stay in view; older ones are counted.
-	const visibleActive = running ? sortedActive.slice(-MAX_ACTIVE_TOOLS) : sortedActive;
+	const visibleActive = running || reserveToolRows ? sortedActive.slice(-activeLimit) : sortedActive;
 	const hiddenActive = sortedActive.length - visibleActive.length;
-	// Finished tools stay listed while the run goes on: a slow model can spend most of a run
-	// generating, and a list that only shows running tools would look empty the whole time.
-	const recent = activity.recentTools.filter((tool) => !activeIds.has(tool.id)).slice(0, 3);
+	const moreRunning = hiddenActive > 0 ? [palette.paint("muted", `${hiddenActive} more running`)] : [];
+	const activeRows = visibleActive.length + moreRunning.length;
+	// Finished tools stay listed while the run goes on, but share the reserved space with running tools.
+	const recentLimit = reserveToolRows ? RESERVED_TOOL_ROWS - activeRows : 3;
+	const recent = activity.recentTools.filter((tool) => !activeIds.has(tool.id)).slice(0, recentLimit);
 	// Only rows with a summary need their names aligned; a bare name never widens the column.
 	const nameWidth = toolNameWidth(
 		[...visibleActive, ...recent].filter((tool) => tool.summary),
 		width,
 	);
-	const moreRunning = hiddenActive > 0 ? [palette.paint("muted", `${hiddenActive} more running`)] : [];
 	const toolCount = activity.completedCount + activity.failedCount;
 	const aggregate = toolCount === 0 ? [] : [toolCountRow(activity, palette)];
 	// When every counted tool has its own row, the count only matters once a row is dropped for height.
 	const summarizes =
 		toolCount > recent.length ? undefined : recent.map((tool) => `activityRecent:${tool.id}`);
-	// Reserved rows hold the panel's height from run to run. A short sidebar sheds them
-	// before any row with content, the lowest placeholder first.
-	const filled = visibleActive.length + moreRunning.length + recent.length;
+	const filled = activeRows + recent.length;
 	const placeholders = reserveToolRows
-		? Array.from({ length: Math.max(0, RESERVED_TOOL_ROWS - filled) }, (_, index) => filled + index)
+		? Array.from({ length: RESERVED_TOOL_ROWS - filled }, (_, index) => filled + index)
 		: [];
 	return [
 		{
@@ -1326,6 +1328,14 @@ function activityGroups(
 			rows: aggregate,
 			dropRank: DROP_RANK.aggregate,
 			...(summarizes ? { summarizes } : {}),
+		},
+		{
+			name: "activityReservedAggregate",
+			section,
+			// Keep the count's slot when there is nothing to count or every result is already shown.
+			rows: reserveToolRows && (toolCount === 0 || summarizes) ? [""] : [],
+			dropRank: DROP_RANK.reservedToolRow - RESERVED_TOOL_ROWS / 100,
+			...(summarizes ? { requires: summarizes } : {}),
 		},
 	];
 }
