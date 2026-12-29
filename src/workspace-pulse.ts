@@ -185,12 +185,13 @@ function hasGitMarker(cwd: string): boolean {
 }
 
 /**
- * Verify `knownRoot` still contains `cwd` without any nearer `.git` marker between them
- * (for example after `git init` inside a nested working directory).
+ * Verify `knownRoot` still has its own `.git` marker and contains `cwd` without any nearer
+ * `.git` marker between them (e.g. nested `git init` or removing a nested `.git` directory).
  */
 function canReuseKnownRoot(cwd: string, knownRoot: string): boolean {
 	const resolvedCwd = nodePath.resolve(cwd);
 	const resolvedRoot = nodePath.resolve(knownRoot);
+	if (!existsSync(nodePath.join(resolvedRoot, ".git"))) return false;
 	const rel = nodePath.relative(resolvedRoot, resolvedCwd);
 	if (rel.startsWith("..") || nodePath.isAbsolute(rel)) return false;
 	let current = resolvedCwd;

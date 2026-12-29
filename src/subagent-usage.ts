@@ -214,6 +214,10 @@ interface ProjectedStatus {
 	receiptRunIds?: string[];
 }
 
+type ProjectedStatusResult =
+	| ({ kind: "resolved" } & ProjectedStatus)
+	| { kind: "deferred"; asyncDir: string; runId: string };
+
 /** Follow session-owned async status files to child runs, workflow receipts, and history sources. */
 async function expandAsyncStatuses(
 	refs: MetadataReferences,
@@ -228,6 +232,7 @@ async function expandAsyncStatuses(
 		historySources: [],
 	};
 	const seenDirs = new Set(refs.asyncDirs.slice(0, MAX_FILES));
+	const deferredByRunId = new Map<string, string[]>();
 	let frontier = [...seenDirs];
 	const enqueue = (asyncDir: string, rootId: string, id: string, nextWave: string[]): void => {
 		if (id === rootId || seenDirs.size >= MAX_FILES) return;
@@ -246,7 +251,7 @@ async function expandAsyncStatuses(
 			const projected = await mapConcurrent(
 				batch,
 				IO_CONCURRENCY,
-				async (asyncDir): Promise<ProjectedStatus | undefined> => {
+				async (asyncDir): Promise<ProjectedStatusResult | undefined> => {
 					if (signal?.aborted) return undefined;
 					let status: Record<string, unknown> | undefined;
 					try {
@@ -257,8 +262,12 @@ async function expandAsyncStatuses(
 					}
 					if (signal?.aborted) return undefined;
 					const runId = status?.runId;
-					if (!status || typeof runId !== "string" || !expansion.runIds.has(runId)) return undefined;
+					if (!status || typeof runId !== "string") return undefined;
 					if (!matchesSubagentSession(status.sessionId, session)) return undefined;
+					if (!expansion.runIds.has(runId)) {
+						// A parent workflow in the same batch may still introduce this run ID; defer and retry once known.
+						return { kind: "deferred", asyncDir, runId };
+					}
 					const steps = (Array.isArray(status.steps) ? status.steps : []).slice(0, MAX_FILES);
 					const childRefs = subagentMetadataReferences({
 						results: steps,
@@ -274,6 +283,7 @@ async function expandAsyncStatuses(
 					}
 					if (status.mode !== "workflow") {
 						return {
+							kind: "resolved",
 							asyncDir,
 							runId,
 							childRunIds: childRefs.runIds,
@@ -317,6 +327,7 @@ async function expandAsyncStatuses(
 						}
 					}
 					return {
+						kind: "resolved",
 						asyncDir,
 						runId,
 						childRunIds: childRefs.runIds,
@@ -330,6 +341,12 @@ async function expandAsyncStatuses(
 			if (signal?.aborted) return undefined;
 			for (const item of projected) {
 				if (!item) continue;
+				if (item.kind === "deferred") {
+					const list = deferredByRunId.get(item.runId);
+					if (list) list.push(item.asyncDir);
+					else deferredByRunId.set(item.runId, [item.asyncDir]);
+					continue;
+				}
 				for (const id of item.childRunIds) expansion.runIds.add(id);
 				expansion.paths.push(...item.childPaths);
 				for (const pendingId of item.pendingRuns) expansion.pendingRuns.add(pendingId);
@@ -344,6 +361,12 @@ async function expandAsyncStatuses(
 					expansion.runIds.add(id);
 					enqueue(item.asyncDir, item.runId, id, nextWave);
 				}
+			}
+			// Re-queue any deferred directory whose run ID was introduced by another item in this batch.
+			for (const [deferredRunId, dirs] of deferredByRunId) {
+				if (!expansion.runIds.has(deferredRunId)) continue;
+				deferredByRunId.delete(deferredRunId);
+				for (const dir of dirs) nextWave.push(dir);
 			}
 		}
 		frontier = nextWave;

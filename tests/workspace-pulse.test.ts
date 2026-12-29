@@ -504,38 +504,62 @@ describe("inspectWorkspacePulse", () => {
 		);
 	});
 
-	it("skips discovery when knownRoot succeeds and falls back when it fails", async () => {
-		const fastExec = vi.fn().mockResolvedValueOnce(result("# branch.oid abc\0# branch.head main\0"));
-		await expect(
-			inspectWorkspacePulse({ exec: fastExec, cwd: "/repo/sub", knownRoot: "/repo" }),
-		).resolves.toMatchObject({
-			kind: "available",
-			root: "/repo",
-			relativeCwd: "sub",
-			branch: "main",
-		});
-		expect(fastExec).toHaveBeenCalledOnce();
-
-		const fallbackExec = vi
-			.fn()
-			.mockResolvedValueOnce(result("", 128, "fatal: not a git repository"))
-			.mockResolvedValueOnce(result("", 128, "fatal: not a git repository"));
-		await expect(
-			inspectWorkspacePulse({ exec: fallbackExec, cwd: "/removed/sub", knownRoot: "/removed" }),
-		).resolves.toEqual({ kind: "not-repo" });
-		expect(fallbackExec).toHaveBeenCalledTimes(2);
-
-		const parentRepo = mkdtempSync(join(tmpdir(), "atelier-nested-git-"));
-		const nested = join(parentRepo, "packages", "nested");
-		mkdirSync(join(parentRepo, ".git"));
-		mkdirSync(join(nested, ".git"), { recursive: true });
+	it("skips discovery when knownRoot marker is valid and rediscovers when it changes", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "atelier-known-root-"));
+		const sub = join(repo, "sub");
+		mkdirSync(join(repo, ".git"));
+		mkdirSync(sub);
 		try {
+			const fastExec = vi.fn().mockResolvedValueOnce(result("# branch.oid abc\0# branch.head main\0"));
+			await expect(
+				inspectWorkspacePulse({ exec: fastExec, cwd: sub, knownRoot: repo }),
+			).resolves.toMatchObject({
+				kind: "available",
+				root: repo,
+				relativeCwd: "sub",
+				branch: "main",
+			});
+			expect(fastExec).toHaveBeenCalledOnce();
+
+			const fallbackExec = vi
+				.fn()
+				.mockResolvedValueOnce(result("", 128, "fatal: not a git repository"))
+				.mockResolvedValueOnce(result("", 128, "fatal: not a git repository"));
+			await expect(inspectWorkspacePulse({ exec: fallbackExec, cwd: sub, knownRoot: repo })).resolves.toEqual(
+				{ kind: "not-repo" },
+			);
+			expect(fallbackExec).toHaveBeenCalledTimes(2);
+
+			// Removing the cached root's `.git` marker forces rediscovery (e.g. falling back to an enclosing repo).
+			rmSync(join(repo, ".git"), { recursive: true, force: true });
+			const removedMarkerExec = vi
+				.fn()
+				.mockResolvedValueOnce(result("true\n/enclosing\n"))
+				.mockResolvedValueOnce(result("# branch.oid def\0# branch.head outer\0"));
+			await expect(
+				inspectWorkspacePulse({ exec: removedMarkerExec, cwd: sub, knownRoot: repo }),
+			).resolves.toMatchObject({
+				kind: "available",
+				root: "/enclosing",
+				branch: "outer",
+			});
+			expect(removedMarkerExec).toHaveBeenNthCalledWith(
+				1,
+				"git",
+				["rev-parse", "--is-inside-work-tree", "--show-toplevel"],
+				{ cwd: sub, timeout: 2_000 },
+			);
+
+			// Creating a nested `.git` marker between cwd and knownRoot forces rediscovery of the nested repo.
+			mkdirSync(join(repo, ".git"));
+			const nested = join(repo, "packages", "nested");
+			mkdirSync(join(nested, ".git"), { recursive: true });
 			const nestedExec = vi
 				.fn()
 				.mockResolvedValueOnce(result(`true\n${nested}\n`))
-				.mockResolvedValueOnce(result("# branch.oid def\0# branch.head nested-main\0"));
+				.mockResolvedValueOnce(result("# branch.oid ghi\0# branch.head nested-main\0"));
 			await expect(
-				inspectWorkspacePulse({ exec: nestedExec, cwd: nested, knownRoot: parentRepo }),
+				inspectWorkspacePulse({ exec: nestedExec, cwd: nested, knownRoot: repo }),
 			).resolves.toMatchObject({
 				kind: "available",
 				root: nested,
@@ -549,7 +573,7 @@ describe("inspectWorkspacePulse", () => {
 				{ cwd: nested, timeout: 2_000 },
 			);
 		} finally {
-			rmSync(parentRepo, { recursive: true, force: true });
+			rmSync(repo, { recursive: true, force: true });
 		}
 	});
 });

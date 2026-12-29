@@ -329,7 +329,12 @@ export class AtelierRuntime {
 			}),
 		};
 		this.#invalidate();
-		if (hasSubagentEntries || this.#state.subagentUsage !== undefined) {
+		if (
+			hasSubagentEntries ||
+			this.#state.subagentUsage !== undefined ||
+			this.#subagentRefresh !== undefined ||
+			this.#subagentRefreshTimer !== undefined
+		) {
 			void this.refreshSubagentUsage(entries);
 		}
 	}
