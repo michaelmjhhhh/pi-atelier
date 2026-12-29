@@ -3,7 +3,14 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { selectWorkingPhrase } from "./activity.js";
 import { resolveDisplayLayers } from "./config.js";
 import { cloneLayout } from "./display.js";
-import { aggregateMetrics, type UsageMessage } from "./metrics.js";
+import {
+	accumulateUsageMessage,
+	aggregateMetrics,
+	createMetricsAccumulator,
+	finalizeMetrics,
+	type MetricsAccumulator,
+	type UsageMessage,
+} from "./metrics.js";
 import {
 	emptySubagentUsage,
 	isSubagentUsageEventForSession,
@@ -85,6 +92,16 @@ export class AtelierRuntime {
 	#subagentEntries: readonly unknown[] = [];
 	#subagentAbort = new AbortController();
 	#subagentUnsubscribe: (() => void) | undefined;
+	#entryScanCache:
+		| {
+				length: number;
+				firstEntry: unknown;
+				lastEntry: unknown;
+				metrics: MetricsAccumulator;
+				hasSubagentEntries: boolean;
+		  }
+		| undefined;
+	#knownWorkspaceRoot: string | undefined;
 
 	constructor(dependencies: RuntimeDependencies) {
 		this.#pi = dependencies.pi;
@@ -104,6 +121,7 @@ export class AtelierRuntime {
 						exec: async (command, args, options) =>
 							this.#isLiveAndTrusted() ? this.#pi.exec(command, args, options) : SKIPPED_EXEC_RESULT,
 						cwd: this.#ctx.cwd,
+						...(this.#knownWorkspaceRoot ? { knownRoot: this.#knownWorkspaceRoot } : {}),
 						signal,
 					});
 		};
@@ -281,13 +299,44 @@ export class AtelierRuntime {
 
 	refreshUsage(): void {
 		if (this.#disposed || !this.#enabled) return;
-		const messages: UsageMessage[] = [];
 		const entries = this.#ctx.sessionManager.getEntries();
-		for (const entry of entries) {
-			if (entry.type === "message" && entry.message.role === "assistant") {
-				messages.push(entry.message as UsageMessage);
+		const prev = this.#entryScanCache;
+		const incremental =
+			prev !== undefined &&
+			entries.length >= prev.length &&
+			(prev.length === 0 || (entries[0] === prev.firstEntry && entries[prev.length - 1] === prev.lastEntry));
+		const metricsAcc = incremental ? prev.metrics : createMetricsAccumulator();
+		let hasSubagentEntries = incremental ? prev.hasSubagentEntries : false;
+		const startIndex = incremental ? prev.length : 0;
+		for (let i = startIndex; i < entries.length; i += 1) {
+			const entry = entries[i];
+			if (!entry) continue;
+			if (entry.type === "message") {
+				const msg = entry.message;
+				if (msg.role === "assistant") {
+					accumulateUsageMessage(metricsAcc, msg as UsageMessage);
+				} else if (
+					!hasSubagentEntries &&
+					msg.role === "toolResult" &&
+					(msg.toolName === "subagent" || msg.toolName === "bg_wait")
+				) {
+					hasSubagentEntries = true;
+				}
+			} else if (
+				!hasSubagentEntries &&
+				((entry.type === "custom" && entry.customType === SUBAGENT_METADATA_ENTRY) ||
+					(entry.type === "custom_message" && entry.customType === "subagent-slash-result"))
+			) {
+				hasSubagentEntries = true;
 			}
 		}
+		this.#entryScanCache = {
+			length: entries.length,
+			firstEntry: entries[0],
+			lastEntry: entries[entries.length - 1],
+			metrics: metricsAcc,
+			hasSubagentEntries,
+		};
 		const model = this.#ctx.model;
 		const context = this.#ctx.getContextUsage();
 		const subscription = model ? this.#ctx.modelRegistry.isUsingOAuth(model) : false;
@@ -296,14 +345,16 @@ export class AtelierRuntime {
 			...stateWithoutModel,
 			...(model ? { modelId: model.id, provider: model.provider } : {}),
 			thinkingLevel: this.#pi.getThinkingLevel(),
-			metrics: aggregateMetrics(messages, {
+			metrics: finalizeMetrics(metricsAcc, {
 				subscription,
 				autoCompact: this.#autoCompact,
 				...(context ? { context } : {}),
 			}),
 		};
 		this.#invalidate();
-		void this.refreshSubagentUsage(entries);
+		if (hasSubagentEntries || this.#state.subagentUsage !== undefined) {
+			void this.refreshSubagentUsage(entries);
+		}
 	}
 
 	#subagentSessionIdentity(): { sessionFile?: string; sessionId?: string } {
@@ -366,6 +417,7 @@ export class AtelierRuntime {
 		if (this.#disposed || !this.#enabled) return;
 		if (inspection.kind === "available") {
 			const { kind: _kind, ...data } = inspection;
+			this.#knownWorkspaceRoot = data.root;
 			this.#lastWorkspaceData = data;
 			const { snapshot } = data;
 			const dirty = snapshot.trackedFiles > 0;
@@ -382,6 +434,7 @@ export class AtelierRuntime {
 		}
 
 		if (inspection.kind === "not-repo") {
+			this.#knownWorkspaceRoot = undefined;
 			this.#lastWorkspaceData = undefined;
 			const { branch: _branch, ...withoutBranch } = this.#state;
 			this.#replaceState({
@@ -411,6 +464,8 @@ export class AtelierRuntime {
 		this.#subagentRefreshTimer = undefined;
 		this.#subagentUnsubscribe?.();
 		this.#workspacePulseRefresh.dispose();
+		this.#entryScanCache = undefined;
+		this.#knownWorkspaceRoot = undefined;
 		this.#lastWorkspaceData = undefined;
 		this.#state = createInertAtelierState(this.#autoCompact);
 	}

@@ -178,6 +178,42 @@ interface ActiveSession {
 	providerFailed: boolean;
 	requestFooterRender: () => void;
 	extensionStatuses: readonly string[];
+	/** Cached sidebar snapshot to preserve reference equality across unchanged frames. */
+	sidebarSnapshotCache:
+		| {
+				state: AtelierState;
+				extensionStatuses: readonly string[];
+				sessionName: string | undefined;
+				rawActiveTools: readonly string[];
+				availableToolCount: number;
+				runActivityRevision: number;
+				todos: readonly NormalizedTodo[];
+				sidebarPanels: readonly SidebarPanelData[];
+				prefill: ReturnType<PrefillTracker["getSnapshot"]>;
+				sessionRecap: SessionPanelState | undefined;
+				snapshot: SidebarSnapshot;
+		  }
+		| undefined;
+	/** Cached SessionPanelState wrapper so `withActiveTodo`/`summarizing` stays reference-stable. */
+	sessionRecapViewCache:
+		| {
+				base: SessionRecapView;
+				todos: readonly NormalizedTodo[];
+				summarizing: boolean;
+				view: SessionPanelState;
+		  }
+		| undefined;
+}
+
+const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(["read", "grep", "find", "ls", "todo"]);
+
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i += 1) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
 }
 
 interface LifecycleToken {
@@ -271,24 +307,58 @@ export default function atelierExtension(
 			});
 		}
 		const { ctx, panelRegistry, prefill, runActivity, runtime } = targetSession;
+		const runtimeState = runtime.getState();
 		const sessionName = ctx.sessionManager.getSessionName();
 		const activeTools = pi.getActiveTools();
+		const availableToolCount = pi.getAllTools().length;
+		const runActivityRevision = runActivity.getRevision();
+		const sidebarPanels = panelRegistry.getAvailable();
 		const prefillProgress = prefill.getSnapshot();
 		const sessionRecap = isSessionPanelVisible(targetSession)
 			? currentSessionRecap(targetSession)
 			: undefined;
-		return buildSidebarSnapshot({
-			state: { ...runtime.getState(), extensionStatuses: targetSession.extensionStatuses },
+		const cached = targetSession.sidebarSnapshotCache;
+		if (
+			cached &&
+			cached.state === runtimeState &&
+			cached.extensionStatuses === targetSession.extensionStatuses &&
+			cached.sessionName === sessionName &&
+			cached.availableToolCount === availableToolCount &&
+			cached.runActivityRevision === runActivityRevision &&
+			cached.todos === targetSession.todos &&
+			cached.sidebarPanels === sidebarPanels &&
+			cached.prefill === prefillProgress &&
+			cached.sessionRecap === sessionRecap &&
+			sameStringList(cached.rawActiveTools, activeTools)
+		) {
+			return cached.snapshot;
+		}
+		const snapshot = buildSidebarSnapshot({
+			state: { ...runtimeState, extensionStatuses: targetSession.extensionStatuses },
 			...(sessionName ? { sessionName } : {}),
 			activeToolCount: activeTools.length,
-			availableToolCount: pi.getAllTools().length,
+			availableToolCount,
 			activeToolNames: activeTools,
 			runActivity: runActivity.getSnapshot(),
 			todos: targetSession.todos,
-			sidebarPanels: panelRegistry.getAvailable(),
+			sidebarPanels,
 			...(prefillProgress ? { prefill: prefillProgress } : {}),
 			...(sessionRecap ? { sessionRecap } : {}),
 		});
+		targetSession.sidebarSnapshotCache = {
+			state: runtimeState,
+			extensionStatuses: targetSession.extensionStatuses,
+			sessionName,
+			rawActiveTools: [...activeTools],
+			availableToolCount,
+			runActivityRevision,
+			todos: targetSession.todos,
+			sidebarPanels,
+			prefill: prefillProgress,
+			sessionRecap,
+			snapshot,
+		};
+		return snapshot;
 	}
 
 	/** Pi's `blockImages` setting; unknown counts as on, which only costs the warm recap. */
@@ -316,8 +386,25 @@ export default function atelierExtension(
 				sessionManager.getSessionName(),
 			);
 		}
+		const summarizing = targetSession.recapRunner.isRunning();
+		const cached = targetSession.sessionRecapViewCache;
+		if (
+			cached &&
+			cached.base === targetSession.sessionRecap &&
+			cached.todos === targetSession.todos &&
+			cached.summarizing === summarizing
+		) {
+			return cached.view;
+		}
 		const view = withActiveTodo(targetSession.sessionRecap, targetSession.todos);
-		return targetSession.recapRunner.isRunning() ? { ...view, summarizing: true } : view;
+		const result = summarizing ? { ...view, summarizing: true } : view;
+		targetSession.sessionRecapViewCache = {
+			base: targetSession.sessionRecap,
+			todos: targetSession.todos,
+			summarizing,
+			view: result,
+		};
+		return result;
 	}
 
 	/** The branch changed in a way the Session panel shows: a run ended, the goal or name changed, or the tree moved. */
@@ -580,6 +667,16 @@ export default function atelierExtension(
 			};
 			const current = getCurrentSession();
 			if (current) current.requestFooterRender = footerRequestRender;
+			let cachedFooterState:
+				| {
+						runtimeState: AtelierState;
+						workspaceLabel: string;
+						branch: string | null | undefined;
+						performance: ReturnType<RunActivityTracker["getSnapshot"]>["performance"];
+						extensionStatuses: readonly string[];
+						footerState: FooterState;
+				  }
+				| undefined;
 			const component = createFooterComponent({
 				getState: (): FooterState => {
 					// A footer outliving its `setFooter(undefined)` reports detached inert state.
@@ -587,14 +684,35 @@ export default function atelierExtension(
 					if (!currentSession) return retiredState;
 					const branch = footerData.getGitBranch();
 					updateExtensionStatuses(currentSession, Array.from(footerData.getExtensionStatuses().values()));
-					const performance = currentSession.runActivity.getSnapshot().performance;
-					return {
-						...currentSession.runtime.getState(),
-						workspaceLabel: basename(currentSession.ctx.cwd),
+					const runtimeState = currentSession.runtime.getState();
+					const workspaceLabel = basename(currentSession.ctx.cwd);
+					const performance = currentSession.runActivity.getPerformance();
+					if (
+						cachedFooterState &&
+						cachedFooterState.runtimeState === runtimeState &&
+						cachedFooterState.workspaceLabel === workspaceLabel &&
+						cachedFooterState.branch === branch &&
+						cachedFooterState.performance === performance &&
+						cachedFooterState.extensionStatuses === currentSession.extensionStatuses
+					) {
+						return cachedFooterState.footerState;
+					}
+					const footerState: FooterState = {
+						...runtimeState,
+						workspaceLabel,
 						...(branch ? { branch } : {}),
 						...(performance ? { performance } : {}),
 						extensionStatuses: currentSession.extensionStatuses,
 					};
+					cachedFooterState = {
+						runtimeState,
+						workspaceLabel,
+						branch,
+						performance,
+						extensionStatuses: currentSession.extensionStatuses,
+						footerState,
+					};
+					return footerState;
 				},
 				getConfig: () => getCurrentSession()?.runtime.getConfig() ?? retiredConfig,
 				colorEnabled: isColorEnabled(),
@@ -967,6 +1085,8 @@ export default function atelierExtension(
 			providerFailed: false,
 			requestFooterRender: noopRender,
 			extensionStatuses: [],
+			sidebarSnapshotCache: undefined,
+			sessionRecapViewCache: undefined,
 		};
 	}
 
@@ -1111,7 +1231,7 @@ export default function atelierExtension(
 	});
 	pi.on("message_update", (event, ctx) => {
 		const current = getActiveSession(ctx);
-		if (!enabled || !current) return;
+		if (!enabled || !current || !current.runActivity.shouldSampleResponseEstimate()) return;
 		const estimatedOutputTokens = estimateTokens(event.message);
 		if (estimatedOutputTokens > 0) current.runActivity.updateResponseEstimate(estimatedOutputTokens);
 	});
@@ -1120,7 +1240,11 @@ export default function atelierExtension(
 			getActiveSession(ctx)?.runtime.observeSubagentMetadata(event.message.details);
 		}
 		if (event.message.role !== "assistant") return;
-		getActiveSession(ctx)?.runActivity.finishResponse(event.message.usage.output);
+		const current = getActiveSession(ctx);
+		if (!current) return;
+		const finalEstimatedTokens =
+			enabled && Array.isArray(event.message.content) ? estimateTokens(event.message) : 0;
+		current.runActivity.finishResponse(event.message.usage.output, finalEstimatedTokens);
 	});
 	pi.on("tool_execution_start", (event, ctx) => {
 		getActiveSession(ctx)?.runActivity.startTool(enabled ? event : { ...event, args: undefined });
@@ -1129,7 +1253,7 @@ export default function atelierExtension(
 		const current = getActiveSession(ctx);
 		if (!current) return;
 		current.runActivity.finishTool(event);
-		current.runtime.scheduleWorkspacePulseRefresh();
+		if (!READ_ONLY_TOOLS.has(event.toolName)) current.runtime.scheduleWorkspacePulseRefresh();
 	});
 	pi.on("tool_result", (event, ctx) => {
 		if (!enabled || event.toolName !== "todo") return;

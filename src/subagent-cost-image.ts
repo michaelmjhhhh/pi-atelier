@@ -34,7 +34,7 @@ export function interpolateCostCurve(points: readonly CurvePoint[]): CurvePoint[
 			after = points[index];
 		if (!before || !after) continue;
 		const span = after.x - before.x;
-		const steps = Math.max(1, Math.ceil(Math.max(span, Math.abs(after.y - before.y)) * 2));
+		const steps = Math.max(1, Math.ceil(Math.max(span, Math.abs(after.y - before.y))));
 		for (let step = 0; step <= steps; step++) {
 			const t = step / steps,
 				t2 = t * t,
@@ -87,25 +87,31 @@ function drawCostPlot(
 		const dx = b.x - a.x,
 			dy = b.y - a.y,
 			length = dx * dx + dy * dy;
-		for (
-			let y = Math.max(0, Math.floor(Math.min(a.y, b.y) - radius - 1));
-			y < Math.min(height, Math.ceil(Math.max(a.y, b.y) + radius + 1));
-			y++
-		) {
-			for (
-				let x = Math.max(0, Math.floor(Math.min(a.x, b.x) - radius - 1));
-				x < Math.min(width, Math.ceil(Math.max(a.x, b.x) + radius + 1));
-				x++
-			) {
-				const t = length
-					? Math.max(0, Math.min(1, ((x + 0.5 - a.x) * dx + (y + 0.5 - a.y) * dy) / length))
-					: 0;
-				const distance = Math.hypot(x + 0.5 - a.x - t * dx, y + 0.5 - a.y - t * dy);
-				const alpha = Math.min(1, Math.max(0, radius + 0.5 - distance)) * opacity;
+		const invLength = length > 0 ? 1 / length : 0;
+		const maxDist = radius + 0.5;
+		const maxDistSq = maxDist * maxDist;
+		const yStart = Math.max(0, Math.floor(Math.min(a.y, b.y) - radius - 1));
+		const yEnd = Math.min(height, Math.ceil(Math.max(a.y, b.y) + radius + 1));
+		const xStart = Math.max(0, Math.floor(Math.min(a.x, b.x) - radius - 1));
+		const xEnd = Math.min(width, Math.ceil(Math.max(a.x, b.x) + radius + 1));
+		for (let y = yStart; y < yEnd; y++) {
+			const py = y + 0.5 - a.y;
+			const rowOffset = y * width;
+			for (let x = xStart; x < xEnd; x++) {
+				const px = x + 0.5 - a.x;
+				let t = invLength > 0 ? (px * dx + py * dy) * invLength : 0;
+				if (t < 0) t = 0;
+				else if (t > 1) t = 1;
+				const ex = px - t * dx;
+				const ey = py - t * dy;
+				const distSq = ex * ex + ey * ey;
+				if (distSq >= maxDistSq) continue;
+				const alpha = Math.min(1, maxDist - Math.sqrt(distSq)) * opacity;
 				if (coverage) {
-					const offset = y * width + x;
-					if (alpha > 0 && !coverage[offset]) touched.push(offset);
-					coverage[offset] = Math.max(coverage[offset] ?? 0, alpha);
+					const offset = rowOffset + x;
+					const prev = coverage[offset] ?? 0;
+					if (alpha > 0 && prev === 0) touched.push(offset);
+					if (alpha > prev) coverage[offset] = alpha;
 				} else blend(x, y, color, alpha);
 			}
 		}
@@ -162,7 +168,7 @@ function drawCostPlot(
 	return Buffer.concat([
 		Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
 		chunk("IHDR", header),
-		chunk("IDAT", deflateSync(scanlines, { level: 3 })),
+		chunk("IDAT", deflateSync(scanlines, { level: 1 })),
 		chunk("IEND", Buffer.alloc(0)),
 	]);
 }
