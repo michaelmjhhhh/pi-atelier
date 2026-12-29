@@ -22,62 +22,84 @@ const finite = (value: number | undefined): number => (isFiniteNumber(value) ? v
 const finiteOrNull = (value: number | null | undefined): number | null =>
 	isFiniteNumber(value) ? value : null;
 
-export function aggregateMetrics(
-	messages: readonly UsageMessage[],
-	options: AggregateOptions,
-): AtelierMetrics {
-	let input = 0;
-	let output = 0;
-	let cacheRead = 0;
-	let cacheWrite = 0;
-	let cost = 0;
-	let cacheHitPercent: number | undefined;
-	let usageAvailable = false;
-	let costAvailable = false;
+export interface MetricsAccumulator {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	cost: number;
+	cacheHitPercent: number | undefined;
+	usageAvailable: boolean;
+	costAvailable: boolean;
+}
 
-	for (const { usage } of messages) {
-		const messageInput = usage?.input;
-		const messageOutput = usage?.output;
-		const messageCacheRead = usage?.cacheRead;
-		const messageCacheWrite = usage?.cacheWrite;
-		if (
-			!isFiniteNumber(messageInput) ||
-			!isFiniteNumber(messageOutput) ||
-			!isFiniteNumber(messageCacheRead) ||
-			!isFiniteNumber(messageCacheWrite)
-		)
-			continue;
-		usageAvailable = true;
-		const messageCost = usage?.cost?.total;
-		if (isFiniteNumber(messageCost)) {
-			costAvailable = true;
-			cost += messageCost;
-		}
-		input += messageInput;
-		output += messageOutput;
-		cacheRead += messageCacheRead;
-		cacheWrite += messageCacheWrite;
-		const prompt = messageInput + messageCacheRead + messageCacheWrite;
-		// Cache hit describes the latest request, not the session aggregate.
-		cacheHitPercent = prompt > 0 ? (messageCacheRead / prompt) * 100 : undefined;
+export function createMetricsAccumulator(): MetricsAccumulator {
+	return {
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0,
+		cacheHitPercent: undefined,
+		usageAvailable: false,
+		costAvailable: false,
+	};
+}
+
+export function accumulateUsageMessage(acc: MetricsAccumulator, message: UsageMessage): void {
+	const usage = message.usage;
+	const messageInput = usage?.input;
+	const messageOutput = usage?.output;
+	const messageCacheRead = usage?.cacheRead;
+	const messageCacheWrite = usage?.cacheWrite;
+	if (
+		!isFiniteNumber(messageInput) ||
+		!isFiniteNumber(messageOutput) ||
+		!isFiniteNumber(messageCacheRead) ||
+		!isFiniteNumber(messageCacheWrite)
+	)
+		return;
+	acc.usageAvailable = true;
+	const messageCost = usage?.cost?.total;
+	if (isFiniteNumber(messageCost)) {
+		acc.costAvailable = true;
+		acc.cost += messageCost;
 	}
+	acc.input += messageInput;
+	acc.output += messageOutput;
+	acc.cacheRead += messageCacheRead;
+	acc.cacheWrite += messageCacheWrite;
+	const prompt = messageInput + messageCacheRead + messageCacheWrite;
+	// Cache hit describes the latest request, not the session aggregate.
+	acc.cacheHitPercent = prompt > 0 ? (messageCacheRead / prompt) * 100 : undefined;
+}
 
+export function finalizeMetrics(acc: MetricsAccumulator, options: AggregateOptions): AtelierMetrics {
 	const context = options.context;
 	return {
-		usageAvailable,
-		costAvailable,
-		input,
-		output,
-		cacheRead,
-		cacheWrite,
-		...(cacheHitPercent === undefined ? {} : { cacheHitPercent }),
-		cost,
+		usageAvailable: acc.usageAvailable,
+		costAvailable: acc.costAvailable,
+		input: acc.input,
+		output: acc.output,
+		cacheRead: acc.cacheRead,
+		cacheWrite: acc.cacheWrite,
+		...(acc.cacheHitPercent === undefined ? {} : { cacheHitPercent: acc.cacheHitPercent }),
+		cost: acc.cost,
 		subscription: options.subscription,
 		contextTokens: finiteOrNull(context?.tokens),
 		contextWindow: finite(context?.contextWindow),
 		contextPercent: finiteOrNull(context?.percent),
 		autoCompact: options.autoCompact,
 	};
+}
+
+export function aggregateMetrics(
+	messages: readonly UsageMessage[],
+	options: AggregateOptions,
+): AtelierMetrics {
+	const acc = createMetricsAccumulator();
+	for (const message of messages) accumulateUsageMessage(acc, message);
+	return finalizeMetrics(acc, options);
 }
 
 /** Compact count: `999`, `1.2k`, `12k`, `1.2M`, `12M`. */

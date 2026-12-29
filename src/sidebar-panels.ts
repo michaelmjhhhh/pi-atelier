@@ -480,6 +480,76 @@ function nextSidebarPanelRevision(events: SidebarPanelEventTransport, source: st
 	return next;
 }
 
+function stringArrayEqual(
+	first: readonly string[] | undefined,
+	second: readonly string[] | undefined,
+): boolean {
+	if (first === second) return true;
+	if (!first || !second || first.length !== second.length) return false;
+	for (let i = 0; i < first.length; i += 1) {
+		if (first[i] !== second[i]) return false;
+	}
+	return true;
+}
+
+function sparklineEqual(
+	first: readonly (number | null)[] | undefined,
+	second: readonly (number | null)[] | undefined,
+): boolean {
+	if (first === second) return true;
+	if (!first || !second || first.length !== second.length) return false;
+	for (let i = 0; i < first.length; i += 1) {
+		if (first[i] !== second[i]) return false;
+	}
+	return true;
+}
+
+function segmentsEqual(
+	first: readonly SidebarPanelTextSegment[] | undefined,
+	second: readonly SidebarPanelTextSegment[] | undefined,
+): boolean {
+	if (first === second) return true;
+	if (!first || !second || first.length !== second.length) return false;
+	for (let i = 0; i < first.length; i += 1) {
+		if (first[i]?.text !== second[i]?.text || first[i]?.color !== second[i]?.color) return false;
+	}
+	return true;
+}
+
+function keyValuesEqual(
+	first: readonly SidebarPanelKeyValueRow[] | undefined,
+	second: readonly SidebarPanelKeyValueRow[] | undefined,
+): boolean {
+	if (first === second) return true;
+	if (!first || !second || first.length !== second.length) return false;
+	for (let i = 0; i < first.length; i += 1) {
+		const a = first[i];
+		const b = second[i];
+		if (!a || !b) return false;
+		if (
+			a.label !== b.label ||
+			a.value !== b.value ||
+			a.labelRole !== b.labelRole ||
+			a.valueRole !== b.valueRole ||
+			a.progress !== b.progress ||
+			a.labelColor !== b.labelColor ||
+			a.valueColor !== b.valueColor ||
+			a.progressTrack !== b.progressTrack ||
+			a.progressShape !== b.progressShape ||
+			a.progressMarker !== b.progressMarker ||
+			a.progressMarkerStyle !== b.progressMarkerStyle ||
+			a.heading !== b.heading ||
+			a.ruleColor !== b.ruleColor ||
+			!stringArrayEqual(a.progressGradient, b.progressGradient) ||
+			!segmentsEqual(a.valueSegments, b.valueSegments) ||
+			!sparklineEqual(a.sparkline, b.sparkline)
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
 function sidebarPanelDataEqual(first: SidebarPanelData, second: SidebarPanelData): boolean {
 	return (
 		first.id === second.id &&
@@ -493,7 +563,7 @@ function sidebarPanelDataEqual(first: SidebarPanelData, second: SidebarPanelData
 				row.role === second.rows[index]?.role &&
 				row.color === second.rows[index]?.color,
 		) &&
-		JSON.stringify(first.keyValues) === JSON.stringify(second.keyValues)
+		keyValuesEqual(first.keyValues, second.keyValues)
 	);
 }
 
@@ -501,12 +571,14 @@ function sidebarPanelDataEqual(first: SidebarPanelData, second: SidebarPanelData
 export function createSidebarPanelRegistry(options: SidebarPanelRegistryOptions = {}): SidebarPanelRegistry {
 	const panels = new Map<string, SidebarPanelData>();
 	const revisions = new Map<string, number>();
+	let availableCache: readonly SidebarPanelData[] = [];
 	let disposed = false;
 	let requestSequence = 0;
 	const requestPrefix = options.instanceId ?? "atelier";
 	let unsubscribe: (() => void) | undefined;
 
 	const changed = (): void => {
+		availableCache = [...panels.values()];
 		try {
 			options.onChange?.();
 		} catch {
@@ -606,7 +678,7 @@ export function createSidebarPanelRegistry(options: SidebarPanelRegistryOptions 
 		handleEvent,
 		requestDiscovery,
 		// Stored panels are rebuilt on every change and never mutated in place.
-		getAvailable: () => [...panels.values()],
+		getAvailable: () => availableCache,
 		get: (id) => panels.get(id),
 		dispose: () => {
 			if (disposed) return;
@@ -614,6 +686,7 @@ export function createSidebarPanelRegistry(options: SidebarPanelRegistryOptions 
 			unsubscribe?.();
 			unsubscribe = undefined;
 			panels.clear();
+			availableCache = [];
 		},
 	};
 }

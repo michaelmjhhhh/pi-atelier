@@ -50,6 +50,8 @@ type WorkspacePulseExec = (command: string, args: string[], options?: ExecOption
 interface InspectWorkspacePulseOptions {
 	exec: WorkspacePulseExec;
 	cwd: string;
+	/** Previously verified repository root for `cwd`; skips `rev-parse` until a command fails. */
+	knownRoot?: string;
 	signal?: AbortSignal;
 }
 
@@ -182,6 +184,26 @@ function hasGitMarker(cwd: string): boolean {
 	}
 }
 
+/**
+ * Verify `knownRoot` still has its own `.git` marker and contains `cwd` without any nearer
+ * `.git` marker between them (e.g. nested `git init` or removing a nested `.git` directory).
+ */
+function canReuseKnownRoot(cwd: string, knownRoot: string): boolean {
+	const resolvedCwd = nodePath.resolve(cwd);
+	const resolvedRoot = nodePath.resolve(knownRoot);
+	if (!existsSync(nodePath.join(resolvedRoot, ".git"))) return false;
+	const rel = nodePath.relative(resolvedRoot, resolvedCwd);
+	if (rel.startsWith("..") || nodePath.isAbsolute(rel)) return false;
+	let current = resolvedCwd;
+	while (current !== resolvedRoot) {
+		if (existsSync(nodePath.join(current, ".git"))) return false;
+		const parent = nodePath.dirname(current);
+		if (parent === current) return false;
+		current = parent;
+	}
+	return true;
+}
+
 function discoveryOutput(output: string): { inside: boolean; root?: string } {
 	const separator = output.indexOf("\n");
 	if (separator < 0) return { inside: false };
@@ -194,6 +216,7 @@ function discoveryOutput(output: string): { inside: boolean; root?: string } {
 
 interface ParsedStatus {
 	branch?: string;
+	oid?: string;
 	valid: boolean;
 	unborn: boolean;
 	trackedFiles: number;
@@ -222,7 +245,9 @@ function parseStatus(output: string): ParsedStatus {
 		const record = records[index] ?? "";
 		if (record.startsWith("# branch.oid ")) {
 			sawBranchOid = true;
-			parsed.unborn = record === "# branch.oid (initial)";
+			const oid = record.slice("# branch.oid ".length).trim();
+			parsed.unborn = oid === "(initial)";
+			if (oid && !parsed.unborn && !oid.startsWith("(")) parsed.oid = oid;
 			continue;
 		}
 		if (record.startsWith("# branch.head ")) {
@@ -324,43 +349,89 @@ function changedFiles(status: ParsedStatus, numstat: readonly ChangedFile[]): Ch
 }
 
 async function inspectWorkspace(options: InspectWorkspacePulseOptions): Promise<WorkspacePulseInspection> {
-	const discovery = await options.exec("git", ["rev-parse", "--is-inside-work-tree", "--show-toplevel"], {
-		cwd: options.cwd,
-		timeout: GIT_TIMEOUT_MS,
-	});
-	if (discovery.code !== 0 || discovery.killed) {
-		const explicitNotRepo = /not a git repository/i.test(`${discovery.stderr}\n${discovery.stdout}`);
-		return !discovery.killed && (explicitNotRepo || (discovery.code === 128 && !hasGitMarker(options.cwd)))
-			? { kind: "not-repo" }
-			: { kind: "unavailable" };
-	}
-	const discovered = discoveryOutput(discovery.stdout);
-	const root = discovered.root;
-	if (!discovered.inside || !root) return { kind: "unavailable" };
+	let root =
+		options.knownRoot && canReuseKnownRoot(options.cwd, options.knownRoot) ? options.knownRoot : undefined;
+	let status: ExecResult | undefined;
 
-	const status = await options.exec(
-		"git",
-		["-C", root, "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"],
-		{ timeout: GIT_TIMEOUT_MS },
-	);
-	// A command already running when inspection is cancelled still completes normally.
-	if (status.code !== 0 || status.killed || options.signal?.aborted) return { kind: "unavailable" };
+	if (root) {
+		const candidate = await options.exec(
+			"git",
+			[
+				"--no-optional-locks",
+				"-C",
+				root,
+				"status",
+				"--porcelain=v2",
+				"-z",
+				"--branch",
+				"--untracked-files=all",
+			],
+			{ timeout: GIT_TIMEOUT_MS },
+		);
+		if (candidate.killed || options.signal?.aborted) return { kind: "unavailable" };
+		if (candidate.code === 0) {
+			status = candidate;
+		} else {
+			// Repository root may have moved or been deleted; fall back to full discovery.
+			root = undefined;
+		}
+	}
+
+	if (!root) {
+		const discovery = await options.exec("git", ["rev-parse", "--is-inside-work-tree", "--show-toplevel"], {
+			cwd: options.cwd,
+			timeout: GIT_TIMEOUT_MS,
+		});
+		if (discovery.code !== 0 || discovery.killed) {
+			const explicitNotRepo = /not a git repository/i.test(`${discovery.stderr}\n${discovery.stdout}`);
+			return !discovery.killed && (explicitNotRepo || (discovery.code === 128 && !hasGitMarker(options.cwd)))
+				? { kind: "not-repo" }
+				: { kind: "unavailable" };
+		}
+		const discovered = discoveryOutput(discovery.stdout);
+		root = discovered.root;
+		if (!discovered.inside || !root) return { kind: "unavailable" };
+	}
+
+	if (!status) {
+		status = await options.exec(
+			"git",
+			[
+				"--no-optional-locks",
+				"-C",
+				root,
+				"status",
+				"--porcelain=v2",
+				"-z",
+				"--branch",
+				"--untracked-files=all",
+			],
+			{ timeout: GIT_TIMEOUT_MS },
+		);
+		// A command already running when inspection is cancelled still completes normally.
+		if (status.code !== 0 || status.killed || options.signal?.aborted) return { kind: "unavailable" };
+	}
 
 	const parsedStatus = parseStatus(status.stdout);
 	if (!parsedStatus.valid) return { kind: "unavailable" };
 	let numstat: ParsedNumstat = { linesAdded: 0, linesRemoved: 0, binaryFiles: 0, files: [] };
 	// Untracked files have no HEAD diff. Conflicts and changed submodules count as tracked.
 	if (parsedStatus.trackedFiles > 0) {
-		const head = await options.exec("git", ["-C", root, "rev-parse", "--verify", "HEAD^{tree}"], {
-			timeout: GIT_TIMEOUT_MS,
-		});
-		if (head.killed) return { kind: "unavailable" };
-		const baseline = head.code === 0 ? head.stdout.trim() : parsedStatus.unborn ? EMPTY_TREE_HASH : "";
-		if (!baseline) return { kind: "unavailable" };
+		// `# branch.oid` already gives the exact HEAD commit OID (or `(initial)` for unborn repos),
+		// avoiding a separate `git rev-parse --verify HEAD^{tree}` subprocess on every dirty refresh.
+		let baseline = parsedStatus.unborn ? EMPTY_TREE_HASH : (parsedStatus.oid ?? "");
+		if (!baseline) {
+			const head = await options.exec("git", ["-C", root, "rev-parse", "--verify", "HEAD^{tree}"], {
+				timeout: GIT_TIMEOUT_MS,
+			});
+			if (head.killed) return { kind: "unavailable" };
+			baseline = head.code === 0 ? head.stdout.trim() : "";
+			if (!baseline) return { kind: "unavailable" };
+		}
 
 		const diff = await options.exec(
 			"git",
-			["-C", root, "diff", "--numstat", "-z", "--find-renames", baseline, "--"],
+			["--no-optional-locks", "-C", root, "diff", "--numstat", "-z", "--find-renames", baseline, "--"],
 			{ timeout: GIT_TIMEOUT_MS },
 		);
 		if (diff.code !== 0 || diff.killed) return { kind: "unavailable" };

@@ -1,6 +1,6 @@
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { fitToWidth } from "./text.js";
+import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { clipToWidth, fitToWidth } from "./text.js";
 
 /** Width taken by the frame: a border and one column of padding on each side. */
 const EDITOR_FRAME_CHROME = 4;
@@ -16,8 +16,9 @@ export function isEditorRuleText(plain: string): boolean {
 function expandRule(line: string, width: number): string {
 	const plain = stripTerminalSequences(line);
 	const body = isEditorRuleText(plain) ? plain : "─".repeat(visibleWidth(plain));
-	if (visibleWidth(body) >= width) return fitToWidth(body, width);
-	return `${body}${"─".repeat(width - visibleWidth(body))}`;
+	const bodyWidth = visibleWidth(body);
+	if (bodyWidth >= width) return fitToWidth(body, width);
+	return `${body}${"─".repeat(width - bodyWidth)}`;
 }
 
 function findBottomRuleIndex(lines: readonly string[], innerWidth: number): number {
@@ -64,9 +65,12 @@ function framedStatusRule(
 	if (statusWidth < EDITOR_STATUS_MIN_WIDTH) return normalRule();
 
 	const status = renderStatusLine(statusWidth);
-	if (!fitsStatusLine(status, statusWidth)) return normalRule();
+	const statusVisibleWidth = visibleWidth(status);
+	if (statusVisibleWidth > statusWidth || stripTerminalSequences(status).trim().length === 0) {
+		return normalRule();
+	}
 
-	const remainingRule = "─".repeat(statusWidth - visibleWidth(status) + 1);
+	const remainingRule = "─".repeat(statusWidth - statusVisibleWidth + 1);
 	return `${borderColor("╭─ ")}${status}${borderColor(` ${remainingRule}${scrollSuffix}╮`)}`;
 }
 
@@ -80,18 +84,19 @@ export function frameEditorLines(
 	const safeWidth = Math.max(0, Math.trunc(width));
 	const [topRule, ...rest] = inner;
 	if (safeWidth < EDITOR_FRAME_MIN_WIDTH || topRule === undefined) {
-		return inner.map((line) => truncateToWidth(line, safeWidth, ""));
+		return inner.map((line) => clipToWidth(line, safeWidth));
 	}
 
 	const innerWidth = safeWidth - EDITOR_FRAME_CHROME;
 	const outerBodyWidth = safeWidth - 2;
 	const bottom = findBottomRuleIndex(inner, innerWidth);
-	const body = rest.filter((_, index) => index + 1 !== bottom);
-	return [
-		framedStatusRule(topRule, outerBodyWidth, borderColor, renderStatusLine),
-		...body.map((line) => framedRow(line, innerWidth, borderColor)),
-		framedRule(inner[bottom] ?? topRule, outerBodyWidth, "╰", "╯", borderColor),
-	].map((line) => truncateToWidth(line, safeWidth, ""));
+	const result: string[] = [framedStatusRule(topRule, outerBodyWidth, borderColor, renderStatusLine)];
+	for (let index = 0; index < rest.length; index += 1) {
+		if (index + 1 === bottom) continue;
+		result.push(framedRow(rest[index]!, innerWidth, borderColor));
+	}
+	result.push(framedRule(inner[bottom] ?? topRule, outerBodyWidth, "╰", "╯", borderColor));
+	return result;
 }
 
 /** Pi composer with Atelier's rounded frame. Preserves thinking-level borderColor. */

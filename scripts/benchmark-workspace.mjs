@@ -12,7 +12,12 @@ import { createSourceSandbox, git, parseRefArgument, repositoryRoot, stats } fro
 const revision = parseRefArgument("node scripts/benchmark-workspace.mjs [--ref <baseline-commit>]");
 const WARMUPS = 3;
 const SAMPLES = 15;
-const COMMAND_NAMES = ["discovery", "status", "head", "diff"];
+const commandName = (args) => {
+	if (args.includes("status")) return "status";
+	if (args.includes("diff")) return "diff";
+	if (args.includes("--verify")) return "head";
+	return "discovery";
+};
 const MAX_BUFFER = 16 * 1024 * 1024;
 const run = promisify(execFile);
 const sandbox = createSourceSandbox("atelier-git-profile-", revision);
@@ -58,7 +63,7 @@ try {
 				exec: async (command, args, options) => {
 					const begin = performance.now();
 					const output = await exec(command, args, options);
-					commands.push(performance.now() - begin);
+					commands.push({ name: commandName(args), ms: performance.now() - begin });
 					return output;
 				},
 			});
@@ -68,9 +73,9 @@ try {
 		results.cases.push({
 			name,
 			total: stats(samples.map((sample) => sample.totalMs)),
-			commands: samples[0].commands.map((_, index) => ({
-				name: COMMAND_NAMES[index] ?? `command-${index}`,
-				...stats(samples.map((sample) => sample.commands[index])),
+			commands: samples[0].commands.map((cmd, index) => ({
+				name: cmd.name,
+				...stats(samples.map((sample) => sample.commands[index].ms)),
 			})),
 		});
 	}

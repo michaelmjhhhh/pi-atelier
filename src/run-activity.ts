@@ -31,13 +31,19 @@ export interface RunActivityTracker {
 	startTurn(turnIndex: number): void;
 	startResponse(): void;
 	resetResponse(): void;
+	/** Whether a streamed `message_update` chunk should pay for token estimation right now. */
+	shouldSampleResponseEstimate(): boolean;
 	updateResponseEstimate(estimatedOutputTokens: number): void;
-	finishResponse(outputTokens: number): void;
+	finishResponse(outputTokens: number, finalEstimatedTokens?: number): void;
 	startTool(event: ToolExecutionStartEvent): void;
 	finishTool(event: ToolExecutionEndEvent): void;
 	settle(): void;
 	reset(): void;
 	isRunning(): boolean;
+	/** Monotonic version incremented whenever tracker state changes. */
+	getRevision(): number;
+	/** Latest response performance reading without cloning tool lists. */
+	getPerformance(): ResponsePerformance | undefined;
 	getSnapshot(): RunActivitySnapshot;
 }
 
@@ -50,6 +56,8 @@ const MAX_SUMMARY_COLUMNS = 26;
 const MAX_RECENT_TOOLS = 3;
 /** Shorter generation windows are mostly chunk batching, so they report no TPS. */
 const MIN_GENERATION_WINDOW_MS = 500;
+/** Minimum interval between streamed token-estimate samples once TTFT is recorded. */
+const STREAM_ESTIMATE_INTERVAL_MS = 200;
 
 export const EMPTY_RUN_ACTIVITY: RunActivitySnapshot = Object.freeze({
 	phase: "idle",
@@ -135,6 +143,7 @@ interface InFlightResponse {
 	/** Estimated tokens in the first observed chunk; their generation time precedes `firstTokenAt`. */
 	firstTokens?: number;
 	latestTokens?: number;
+	lastSampledAt?: number;
 }
 
 interface TrackerState {
@@ -177,7 +186,11 @@ const isInitial = (state: TrackerState): boolean =>
 
 export function createRunActivityTracker(options: RunActivityTrackerOptions): RunActivityTracker {
 	let state = initialState();
-	const notify = (): void => options.onChange?.();
+	let revision = 0;
+	const notify = (): void => {
+		revision += 1;
+		options.onChange?.();
+	};
 
 	return {
 		startRun() {
@@ -203,11 +216,26 @@ export function createRunActivityTracker(options: RunActivityTrackerOptions): Ru
 			state.performance = undefined;
 			notify();
 		},
+		shouldSampleResponseEstimate() {
+			const response = state.response;
+			if (!response) return false;
+			if (response.firstTokenAt === undefined) return true;
+			const now = Date.now();
+			if (now - response.firstTokenAt < MIN_GENERATION_WINDOW_MS) return false;
+			if (
+				response.lastSampledAt !== undefined &&
+				now - response.lastSampledAt < STREAM_ESTIMATE_INTERVAL_MS
+			) {
+				return false;
+			}
+			return true;
+		},
 		updateResponseEstimate(estimatedOutputTokens) {
 			const response = state.response;
 			if (!response || !Number.isFinite(estimatedOutputTokens) || estimatedOutputTokens <= 0) return;
 			const observedAt = Date.now();
 			response.latestTokens = estimatedOutputTokens;
+			response.lastSampledAt = observedAt;
 			if (response.firstTokenAt === undefined) {
 				response.firstTokenAt = observedAt;
 				response.firstTokens = estimatedOutputTokens;
@@ -218,17 +246,34 @@ export function createRunActivityTracker(options: RunActivityTrackerOptions): Ru
 			const generationMs = observedAt - response.firstTokenAt;
 			const generatedTokens = estimatedOutputTokens - (response.firstTokens ?? 0);
 			if (generationMs < MIN_GENERATION_WINDOW_MS || generatedTokens <= 0 || !state.performance) return;
+			const nextTps = generatedTokens / (generationMs / 1_000);
+			const prev = state.performance;
 			state.performance = {
-				ttftMs: state.performance.ttftMs,
-				tokensPerSecond: generatedTokens / (generationMs / 1_000),
+				ttftMs: prev.ttftMs,
+				tokensPerSecond: nextTps,
 				estimated: true,
 			};
+			if (
+				prev.estimated &&
+				prev.tokensPerSecond !== undefined &&
+				Math.round(prev.tokensPerSecond * 10) === Math.round(nextTps * 10)
+			) {
+				revision += 1;
+				return;
+			}
 			notify();
 		},
-		finishResponse(outputTokens) {
+		finishResponse(outputTokens, finalEstimatedTokens) {
 			const response = state.response;
 			state.response = undefined;
 			if (response?.firstTokenAt === undefined || !state.performance) return;
+			if (
+				finalEstimatedTokens !== undefined &&
+				Number.isFinite(finalEstimatedTokens) &&
+				finalEstimatedTokens > 0
+			) {
+				response.latestTokens = finalEstimatedTokens;
+			}
 			// Without final usage, such as an aborted response, the streamed estimate stands.
 			if (!Number.isFinite(outputTokens) || outputTokens <= 0) return;
 			const ttftMs = state.performance.ttftMs;
@@ -298,6 +343,8 @@ export function createRunActivityTracker(options: RunActivityTrackerOptions): Ru
 			notify();
 		},
 		isRunning: () => state.phase === "running",
+		getRevision: () => revision,
+		getPerformance: () => state.performance,
 		getSnapshot() {
 			return {
 				phase: state.phase,

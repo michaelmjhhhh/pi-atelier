@@ -252,7 +252,6 @@ export function queueWorkspacePulseInspection(
 					"1 .M N... 100644 100644 100644 abcdef abcdef tracked.txt\0? untracked.txt\0",
 			),
 		),
-		Promise.resolve(execResult("treeish\n")),
 		Promise.resolve(execResult("5\t2\ttracked.txt\0")),
 	];
 	h.pi.exec.mockImplementation(() => {

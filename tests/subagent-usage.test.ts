@@ -276,6 +276,54 @@ describe("subagent metadata accounting", () => {
 		expect(result.unavailable).toBe(0);
 	});
 
+	it("retains a child directory referenced in the same initial batch as its workflow parent", async () => {
+		const sessionFile = join(cwd, "session.jsonl");
+		const rootDir = join(cwd, "async", "wf-root");
+		const childDir = join(cwd, "async", "wf-child");
+		await mkdir(rootDir, { recursive: true });
+		await mkdir(childDir, { recursive: true });
+		await writeFile(
+			join(rootDir, "status.json"),
+			JSON.stringify({
+				runId: "wf-root",
+				mode: "workflow",
+				state: "running",
+				sessionId: sessionFile,
+				workflowChildren: [{ runId: "wf-child" }],
+			}),
+		);
+		await writeFile(
+			join(childDir, "status.json"),
+			JSON.stringify({
+				runId: "wf-child",
+				mode: "single",
+				state: "running",
+				sessionId: sessionFile,
+				startedAt: 100,
+				steps: [{ agent: "scout", status: "running" }],
+			}),
+		);
+		await writeFile(
+			join(childDir, "events.jsonl"),
+			`${JSON.stringify({
+				type: "message_end",
+				subagentSource: "child",
+				subagentRunId: "wf-child",
+				subagentStepIndex: 0,
+				subagentAgent: "scout",
+				observedAt: 200,
+				message: { role: "assistant", timestamp: 200, usage: { cost: { total: 0.05 } } },
+			})}\n`,
+		);
+		// Child directory appears before parent directory, while only parent runId is initially referenced.
+		const result = await read([
+			tool({ results: [{ asyncDir: childDir }, { runId: "wf-root", asyncDir: rootDir }] }),
+		]);
+		expect(result.pending).toBe(2);
+		expect(result.costHistory).toHaveLength(1);
+		expect(result.costHistory[0]?.points.at(-1)?.cost).toBe(0.05);
+	});
+
 	it("rejects oversized metadata and honors cancellation", async () => {
 		const path = await metadata("large");
 		await writeFile(path, " ".repeat(2 * 1024 * 1024 + 1));

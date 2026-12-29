@@ -38,7 +38,7 @@ import { formatAge, formatRecapCost, type SessionRecapView } from "./session-rec
 import { createSplitPaneController, type SidebarMode, type SidebarStatus } from "./split-pane.js";
 import { createInertAtelierState } from "./state.js";
 import { type SubagentCostChartGraphics, subagentCostChart } from "./subagent-cost-chart.js";
-import { errorMessage, fitToWidth, PLACEHOLDER, sanitizeInline } from "./text.js";
+import { clipToWidth, errorMessage, fitToWidth, PLACEHOLDER, sanitizeInline } from "./text.js";
 import type {
 	AtelierConfig,
 	AtelierState,
@@ -193,28 +193,50 @@ function renderDock(
 	palette: AtelierPalette,
 	resizing: boolean,
 	anchor: SidebarAnchor = "top",
+	preFitted = false,
 ): string[] {
 	const contentWidth = Math.max(0, width - 2);
 	const edge = resizing ? `${palette.paint("warning", "│")} ` : "  ";
 	// Bottom-anchored, the stack sits flush on the footer: the last panel's spacer goes,
 	// and blank rows fill the space above. A stack taller than the dock still clips at the foot.
 	const stack = anchor === "bottom" && rows.at(-1) === "" ? rows.slice(0, -1) : rows;
-	const docked =
-		anchor === "bottom"
-			? [...Array.from({ length: Math.max(0, height - stack.length) }, () => ""), ...stack]
-			: rows;
-	return Array.from({ length: height }, (_, index) =>
-		truncateToWidth(`${edge}${fitToWidth(docked[index] ?? "", contentWidth)}`, width, ""),
-	);
+	const topPad = anchor === "bottom" ? Math.max(0, height - stack.length) : 0;
+	const blankLine =
+		width >= 2
+			? `${edge}${" ".repeat(contentWidth)}`
+			: clipToWidth(`${edge}${" ".repeat(contentWidth)}`, width);
+	const result = new Array<string>(height);
+	if (width < 2) {
+		for (let index = 0; index < height; index += 1) {
+			const row = index < topPad ? "" : (stack[index - topPad] ?? "");
+			result[index] = clipToWidth(`${edge}${fitToWidth(row, contentWidth)}`, width);
+		}
+		return result;
+	}
+	for (let index = 0; index < height; index += 1) {
+		if (index < topPad) {
+			result[index] = blankLine;
+			continue;
+		}
+		const row = stack[index - topPad];
+		if (!row) {
+			result[index] = blankLine;
+			continue;
+		}
+		result[index] = preFitted ? `${edge}${row}` : `${edge}${fitToWidth(row, contentWidth)}`;
+	}
+	return result;
 }
 
 /** Painted text on both ends of one row. The right side stays whole and the left gives way first. */
 function splitRow(left: string, right: string, width: number): string {
-	if (!right) return truncateToWidth(left, width, "…");
+	if (!right) return clipToWidth(left, width, "…");
 	const rightWidth = visibleWidth(right);
-	if (rightWidth + 1 >= width) return truncateToWidth(right, width, "…");
-	const fittedLeft = truncateToWidth(left, width - rightWidth - 1, "…");
-	return `${fittedLeft}${" ".repeat(width - visibleWidth(fittedLeft) - rightWidth)}${right}`;
+	if (rightWidth + 1 >= width) return clipToWidth(right, width, "…");
+	const maxLeft = width - rightWidth - 1;
+	const fittedLeft = clipToWidth(left, maxLeft, "…");
+	const leftWidth = visibleWidth(fittedLeft);
+	return `${fittedLeft}${" ".repeat(Math.max(1, width - leftWidth - rightWidth))}${right}`;
 }
 
 /** Keep the end of a path, where the file name is, when it is too long for the row. */
@@ -269,22 +291,25 @@ function labeledRow(
 	/** History drawn in the meter column instead of a bar. */
 	sparkline?: { points: readonly (number | null)[]; gradient?: readonly Rgb[] },
 ): string {
-	const left = truncateToWidth(label, Math.min(LABEL_COLUMN_WIDTH, Math.max(0, width - 8)), "…");
+	const left = clipToWidth(label, Math.min(LABEL_COLUMN_WIDTH, Math.max(0, width - 8)), "…");
+	const leftWidth = visibleWidth(left);
 	const columnText = segments ? alignedSegments(segments) : undefined;
-	const room = Math.max(0, width - visibleWidth(left) - 1);
-	const segmented = columnText !== undefined && visibleWidth(columnText) <= room;
-	const right = segmented ? columnText : truncateToWidth(value, room, "…");
-	let meterWidth = width - visibleWidth(left) - visibleWidth(right) - 2;
+	const room = Math.max(0, width - leftWidth - 1);
+	const columnWidth = columnText !== undefined ? visibleWidth(columnText) : Number.POSITIVE_INFINITY;
+	const segmented = columnText !== undefined && columnWidth <= room;
+	const right = segmented ? columnText : clipToWidth(value, room, "…");
+	const rightWidth = segmented ? columnWidth : visibleWidth(right);
+	let meterWidth = width - leftWidth - rightWidth - 2;
 	let labelPad = "";
 	let valuePad = "";
 	if ((progress !== undefined || sparkline !== undefined) && columns) {
-		const labelColumn = Math.max(visibleWidth(left), Math.min(columns.label, LABEL_COLUMN_WIDTH));
-		const valueColumn = Math.max(visibleWidth(right), columns.value);
+		const labelColumn = Math.max(leftWidth, Math.min(columns.label, LABEL_COLUMN_WIDTH));
+		const valueColumn = Math.max(rightWidth, columns.value);
 		const aligned = width - labelColumn - valueColumn - 2;
 		// Alignment never costs a usable meter: fall back to the row's own widths when it would.
 		if (aligned >= 4) {
-			labelPad = " ".repeat(labelColumn - visibleWidth(left));
-			valuePad = " ".repeat(valueColumn - visibleWidth(right));
+			labelPad = " ".repeat(labelColumn - leftWidth);
+			valuePad = " ".repeat(valueColumn - rightWidth);
 			meterWidth = aligned;
 		}
 	}
@@ -300,11 +325,9 @@ function labeledRow(
 	if (progress !== undefined && meterWidth >= 4) {
 		return `${paintedLeft} ${progressMeter(progress, meterWidth, palette, role)} ${paintedRight}`;
 	}
-	return truncateToWidth(
-		`${paintedLeft}${" ".repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(right)))}${paintedRight}`,
-		width,
-		"",
-	);
+	const gap = width - leftWidth - rightWidth;
+	if (gap >= 1) return `${paintedLeft}${" ".repeat(gap)}${paintedRight}`;
+	return clipToWidth(`${paintedLeft} ${paintedRight}`, width);
 }
 
 type Segments = { parts: readonly { text: string; color?: Rgb | undefined }[]; widths?: readonly number[] };
@@ -334,12 +357,15 @@ function headingRow(
 	colors: { label?: Rgb | undefined; value?: Rgb | undefined; rule?: Rgb | undefined },
 	segments?: Segments,
 ): string {
-	const left = truncateToWidth(label, Math.max(0, width - 2), "…");
+	const left = clipToWidth(label, Math.max(0, width - 2), "…");
+	const leftWidth = visibleWidth(left);
 	const columnText = segments ? alignedSegments(segments) : undefined;
-	const room = Math.max(0, width - visibleWidth(left) - 3);
-	const segmented = columnText !== undefined && visibleWidth(columnText) <= room;
-	const right = segmented ? (columnText ?? "") : truncateToWidth(value, room, "…");
-	const ruleWidth = width - visibleWidth(left) - visibleWidth(right) - (right ? 2 : 1);
+	const room = Math.max(0, width - leftWidth - 3);
+	const columnWidth = columnText !== undefined ? visibleWidth(columnText) : Number.POSITIVE_INFINITY;
+	const segmented = columnText !== undefined && columnWidth <= room;
+	const right = segmented ? columnText : clipToWidth(value, room, "…");
+	const rightWidth = segmented ? columnWidth : visibleWidth(right);
+	const ruleWidth = width - leftWidth - rightWidth - (right ? 2 : 1);
 	if (ruleWidth < 1)
 		return labeledRow(label, value, width, palette, roles.value, roles.label, undefined, colors);
 	const paintedRight =
@@ -460,8 +486,8 @@ function progressMeter(
 		if (!gradient) return `${palette.paint(role, fill)}${track}`;
 		// Each filled cell takes the color at its own position on the whole track.
 		let painted = "";
-		for (const [cell, glyph] of Array.from(fill).entries()) {
-			painted += palette.paintColor(gradientRgb(gradient, (cell + 0.5) / meterWidth), role, glyph);
+		for (let cell = 0; cell < fill.length; cell += 1) {
+			painted += palette.paintColor(gradientRgb(gradient, (cell + 0.5) / meterWidth), role, fill[cell]!);
 		}
 		return `${painted}${track}`;
 	}
@@ -591,16 +617,15 @@ function toolActivityRow(
 	const available = Math.max(0, contentWidth - trailingWidth - 2);
 	if (!tool.summary) {
 		const name = sanitizeInline(tool.name || "tool");
-		return truncateToWidth(
+		return clipToWidth(
 			[
 				glyph,
-				palette.paint("muted", truncateToWidth(name, available, "…")),
+				palette.paint("muted", clipToWidth(name, available, "…")),
 				trailing ? palette.paint(tool.status === "done" ? "muted" : status.role, trailing) : "",
 			]
 				.filter(Boolean)
 				.join(" "),
 			contentWidth,
-			"",
 		);
 	}
 	let fittedNameWidth = Math.min(
@@ -612,20 +637,25 @@ function toolActivityRow(
 		fittedNameWidth = Math.min(nameWidth, available);
 		summaryWidth = 0;
 	}
-	const name = palette.paint(
-		"muted",
-		sanitizeInline(truncateToWidth(tool.name || "tool", fittedNameWidth, "…")),
-	);
-	const summary = palette.paint("primary", sanitizeInline(truncateToWidth(tool.summary, summaryWidth, "…")));
+	const nameText = sanitizeInline(clipToWidth(tool.name || "tool", fittedNameWidth, "…"));
+	const summaryText = summaryWidth > 0 ? sanitizeInline(clipToWidth(tool.summary, summaryWidth, "…")) : "";
+	const name =
+		fittedNameWidth > 0
+			? `${palette.paint("muted", nameText)}${" ".repeat(Math.max(0, fittedNameWidth - visibleWidth(nameText)))}`
+			: "";
+	const summary =
+		summaryWidth > 0
+			? `${palette.paint("primary", summaryText)}${" ".repeat(Math.max(0, summaryWidth - visibleWidth(summaryText)))}`
+			: "";
 	const row = [
 		glyph,
-		fittedNameWidth > 0 ? fitToWidth(name, fittedNameWidth) : "",
-		summaryWidth > 0 ? fitToWidth(summary, summaryWidth) : "",
+		name,
+		summary,
 		trailing ? palette.paint(tool.status === "done" ? "muted" : status.role, trailing) : "",
 	]
 		.filter(Boolean)
 		.join(" ");
-	return truncateToWidth(row, contentWidth, "");
+	return clipToWidth(row, contentWidth);
 }
 
 function toolCountRow(activity: RunActivitySnapshot, palette: AtelierPalette): string {
@@ -1123,21 +1153,32 @@ function activeToolNameRows(
 	contentWidth: number,
 	palette: AtelierPalette,
 ): string[] {
-	const names = snapshot.activeToolNames.map((name) => palette.paint("primary", name));
+	const rawNames = snapshot.activeToolNames;
 	let leftColumnWidth = 0;
 	let rightColumnWidth = 0;
-	for (const [index, name] of names.entries()) {
-		if (index % 2 === 0) leftColumnWidth = Math.max(leftColumnWidth, visibleWidth(name));
-		else rightColumnWidth = Math.max(rightColumnWidth, visibleWidth(name));
+	const widths = new Int32Array(rawNames.length);
+	for (let index = 0; index < rawNames.length; index += 1) {
+		const w = visibleWidth(rawNames[index]!);
+		widths[index] = w;
+		if (index % 2 === 0) leftColumnWidth = Math.max(leftColumnWidth, w);
+		else rightColumnWidth = Math.max(rightColumnWidth, w);
 	}
 	const columnGap = "  ";
-	if (leftColumnWidth + visibleWidth(columnGap) + rightColumnWidth > contentWidth) return names;
+	if (leftColumnWidth + 2 + rightColumnWidth > contentWidth) {
+		return rawNames.map((name) => palette.paint("primary", clipToWidth(name, contentWidth)));
+	}
 
 	const rows: string[] = [];
-	for (let index = 0; index < names.length; index += 2) {
-		const left = names[index] ?? "";
-		const right = names[index + 1];
-		rows.push(right === undefined ? left : `${fitToWidth(left, leftColumnWidth)}${columnGap}${right}`);
+	for (let index = 0; index < rawNames.length; index += 2) {
+		const leftName = rawNames[index]!;
+		const paintedLeft = palette.paint("primary", leftName);
+		const rightName = rawNames[index + 1];
+		if (rightName === undefined) {
+			rows.push(paintedLeft);
+		} else {
+			const pad = " ".repeat(Math.max(0, leftColumnWidth - widths[index]!));
+			rows.push(`${paintedLeft}${pad}${columnGap}${palette.paint("primary", rightName)}`);
+		}
 	}
 	return rows;
 }
@@ -1221,12 +1262,27 @@ interface SidebarGroup {
 	name: string;
 	/** Section shared by adjacent groups with the same section ID. */
 	section?: Section;
-	rows: string[];
+	/** Materialized rows; omit when `renderRows` builds rows lazily after height composition. */
+	rows?: string[];
+	/** Row count used during height composition; defaults to `rows.length` when `rows` is present. */
+	rowCount?: number;
+	/** Deferred row builder invoked only if the group survives height composition. */
+	renderRows?: () => string[];
+	/** Row prepended when a narrow crown moves its summary into the panel body. */
+	prependedRow?: string;
 	dropRank: number;
 	/** Shown only once one of these groups has been dropped; a summary of rows still visible adds nothing. */
 	summarizes?: readonly string[];
 	/** Shown only while every one of these groups is; a footnote is dropped with the lines it annotates. */
 	requires?: readonly string[];
+}
+
+const groupRowCount = (group: SidebarGroup): number =>
+	(group.rowCount ?? group.rows?.length ?? 0) + (group.prependedRow !== undefined ? 1 : 0);
+
+function materializeGroupRows(group: SidebarGroup): string[] {
+	const base = group.rows ?? group.renderRows?.() ?? [];
+	return group.prependedRow !== undefined ? [group.prependedRow, ...base] : base;
 }
 
 function activityGroups(
@@ -1333,18 +1389,6 @@ function activityGroups(
 /** Rows each panel adds around its content: crown, bottom border, and spacer; or heading and spacer. */
 const CHROME_ROWS: Record<SidebarStyle, number> = { framed: 3, minimal: 2 };
 
-/** Content rows do not wrap; each panel adds its style's chrome rows. */
-function measureGroups(groups: readonly SidebarGroup[], style: SidebarStyle): number {
-	let height = 0;
-	let previous: SidebarGroup | undefined;
-	for (const group of groups) {
-		height += group.rows.length;
-		if (group.section && group.section.id !== previous?.section?.id) height += CHROME_ROWS[style];
-		previous = group;
-	}
-	return height;
-}
-
 const CROWN_PREFIX_WIDTH = visibleWidth("╭─ ✦ ");
 
 /** The title as its heading shows it: a minimal heading leads with the icon; a crown sets its own jewel. */
@@ -1397,7 +1441,7 @@ function placeSummaries(
 					: {
 							...group,
 							section: replacement,
-							rows: [splitRow("", summary ?? "", innerWidth), ...group.rows],
+							prependedRow: splitRow("", summary ?? "", innerWidth),
 						};
 			}
 		}
@@ -1406,39 +1450,188 @@ function placeSummaries(
 	});
 }
 
-/** Groups whose conditions hold: summaries of rows still shown and footnotes whose lines are gone drop out. */
-function withConditionsMet(groups: readonly SidebarGroup[]): SidebarGroup[] {
-	const names = new Set(groups.map((group) => group.name));
-	return groups.filter(
-		(group) =>
-			(!group.summarizes || group.summarizes.some((name) => !names.has(name))) &&
-			(!group.requires || group.requires.every((name) => names.has(name))),
-	);
-}
-
 function composeGroups(groups: readonly SidebarGroup[], height: number, style: SidebarStyle): SidebarGroup[] {
-	const available = groups.filter((group) => group.rows.length > 0);
-	const kept = new Set(available.map((group) => group.name));
-	const fits = () =>
-		measureGroups(withConditionsMet(available.filter((group) => kept.has(group.name))), style) <= height;
-	// Drop the lowest-ranked group until the rest fit, recounting so newly adjacent groups share a panel.
-	const dropped: SidebarGroup[] = [];
-	while (!fits()) {
-		let drop: SidebarGroup | undefined;
-		for (const group of withConditionsMet(available.filter((candidate) => kept.has(candidate.name)))) {
-			if (group.dropRank < (drop?.dropRank ?? DROP_RANK.required)) drop = group;
+	const available = groups.filter((group) => groupRowCount(group) > 0);
+	const count = available.length;
+	if (count === 0) return [];
+	const chrome = CHROME_ROWS[style];
+	const rowCounts = new Int32Array(count);
+	const sectionIds = new Array<string | undefined>(count);
+	const dropRanks = new Float64Array(count);
+	const nameToIndex = new Map<string, number>();
+	for (let i = 0; i < count; i += 1) {
+		const group = available[i]!;
+		rowCounts[i] = groupRowCount(group);
+		sectionIds[i] = group.section?.id;
+		dropRanks[i] = group.dropRank;
+		nameToIndex.set(group.name, i);
+	}
+	// Resolve conditional group references to integer indices once so measurement allocates nothing.
+	const summarizesIndices: (number[] | undefined)[] = new Array(count);
+	const requiresIndices: (number[] | undefined)[] = new Array(count);
+	const summarizesMissing = new Uint8Array(count);
+	const requiresMissing = new Uint8Array(count);
+	for (let i = 0; i < count; i += 1) {
+		const group = available[i]!;
+		if (group.summarizes) {
+			const indices: number[] = [];
+			let hasAbsent = false;
+			for (const name of group.summarizes) {
+				const idx = nameToIndex.get(name);
+				if (idx === undefined) hasAbsent = true;
+				else indices.push(idx);
+			}
+			summarizesIndices[i] = indices;
+			if (hasAbsent) summarizesMissing[i] = 1;
 		}
-		// Only required rows remain; the dock clips whatever still does not fit.
-		if (!drop) break;
-		kept.delete(drop.name);
-		dropped.push(drop);
+		if (group.requires) {
+			const indices: number[] = [];
+			let hasAbsent = false;
+			for (const name of group.requires) {
+				const idx = nameToIndex.get(name);
+				if (idx === undefined) hasAbsent = true;
+				else indices.push(idx);
+			}
+			requiresIndices[i] = indices;
+			if (hasAbsent) requiresMissing[i] = 1;
+		}
 	}
-	// A tall group dropped late can free room for smaller ones dropped before it; take them back, best first.
-	for (const group of dropped.reverse()) {
-		kept.add(group.name);
-		if (!fits()) kept.delete(group.name);
+
+	const kept = new Uint8Array(count);
+	kept.fill(1);
+	let hasConditional = false;
+	for (let i = 0; i < count; i += 1) {
+		if (summarizesIndices[i] !== undefined || requiresIndices[i] !== undefined) {
+			hasConditional = true;
+			break;
+		}
 	}
-	return withConditionsMet(available.filter((group) => kept.has(group.name)));
+	const isActive = (index: number): boolean => {
+		if (kept[index] === 0) return false;
+		if (!hasConditional) return true;
+		if (requiresMissing[index] === 1) return false;
+		const req = requiresIndices[index];
+		if (req) {
+			for (let j = 0; j < req.length; j += 1) {
+				if (kept[req[j]!] === 0) return false;
+			}
+		}
+		const sum = summarizesIndices[index];
+		if (sum && summarizesMissing[index] === 0) {
+			let anyDropped = false;
+			for (let j = 0; j < sum.length; j += 1) {
+				if (kept[sum[j]!] === 0) {
+					anyDropped = true;
+					break;
+				}
+			}
+			if (!anyDropped) return false;
+		}
+		return true;
+	};
+	const measureActive = (): number => {
+		let total = 0;
+		let prevSectionId: string | undefined;
+		for (let i = 0; i < count; i += 1) {
+			if (!isActive(i)) continue;
+			total += rowCounts[i]!;
+			const sid = sectionIds[i];
+			if (sid !== undefined && sid !== prevSectionId) total += chrome;
+			prevSectionId = sid;
+		}
+		return total;
+	};
+
+	let currentHeight = measureActive();
+	if (currentHeight <= height) {
+		if (!hasConditional) return available;
+		const result: SidebarGroup[] = [];
+		for (let i = 0; i < count; i += 1) {
+			if (isActive(i)) result.push(available[i]!);
+		}
+		return result;
+	}
+
+	const dropped: number[] = [];
+	if (!hasConditional) {
+		// Without conditional groups, dropping in ascending dropRank order (ties broken by index)
+		// matches the linear scan order in O(N log N) and updates height in O(1) when each group
+		// owns a distinct section, falling back to measureActive only when adjacent sections merge.
+		const order = Array.from({ length: count }, (_, i) => i)
+			.filter((i) => dropRanks[i]! < DROP_RANK.required)
+			.sort((a, b) => dropRanks[a]! - dropRanks[b]! || a - b);
+		for (let k = 0; k < order.length && currentHeight > height; k += 1) {
+			const idx = order[k]!;
+			kept[idx] = 0;
+			dropped.push(idx);
+			// Fast O(1) height delta when this group's section is not shared by another group.
+			const sid = sectionIds[idx];
+			let shared = false;
+			if (sid !== undefined) {
+				if (idx > 0 && sectionIds[idx - 1] === sid) shared = true;
+				else if (idx + 1 < count && sectionIds[idx + 1] === sid) shared = true;
+			}
+			if (!shared) {
+				currentHeight -= rowCounts[idx]! + (sid !== undefined ? chrome : 0);
+			} else {
+				currentHeight = measureActive();
+			}
+		}
+		for (let d = dropped.length - 1; d >= 0; d -= 1) {
+			const idx = dropped[d]!;
+			const minAdded = rowCounts[idx]!;
+			if (currentHeight + minAdded > height) continue;
+			const sid = sectionIds[idx];
+			let shared = false;
+			if (sid !== undefined) {
+				if (idx > 0 && sectionIds[idx - 1] === sid) shared = true;
+				else if (idx + 1 < count && sectionIds[idx + 1] === sid) shared = true;
+			}
+			if (!shared) {
+				const delta = minAdded + (sid !== undefined ? chrome : 0);
+				if (currentHeight + delta <= height) {
+					kept[idx] = 1;
+					currentHeight += delta;
+				}
+			} else {
+				kept[idx] = 1;
+				const nextHeight = measureActive();
+				if (nextHeight <= height) currentHeight = nextHeight;
+				else kept[idx] = 0;
+			}
+		}
+	} else {
+		while (currentHeight > height) {
+			let dropIndex = -1;
+			let lowestRank: number = DROP_RANK.required;
+			for (let i = 0; i < count; i += 1) {
+				if (!isActive(i)) continue;
+				const rank = dropRanks[i]!;
+				if (rank < lowestRank) {
+					lowestRank = rank;
+					dropIndex = i;
+				}
+			}
+			// Only required rows remain; the dock clips whatever still does not fit.
+			if (dropIndex < 0) break;
+			kept[dropIndex] = 0;
+			dropped.push(dropIndex);
+			currentHeight = measureActive();
+		}
+		// A tall group dropped late can free room for smaller ones dropped before it; take them back, best first.
+		for (let d = dropped.length - 1; d >= 0; d -= 1) {
+			const idx = dropped[d]!;
+			kept[idx] = 1;
+			const nextHeight = measureActive();
+			if (nextHeight <= height) currentHeight = nextHeight;
+			else kept[idx] = 0;
+		}
+	}
+	const result: SidebarGroup[] = [];
+	for (let i = 0; i < count; i += 1) {
+		if (isActive(i)) result.push(available[i]!);
+	}
+	return result;
 }
 
 /** Paint a frame piece: neutral grey at rest, the state's own color when lit. */
@@ -1460,10 +1653,8 @@ function panelRows(
 	const tail = section.summary
 		? ` ${section.summary}${paintFrame(section, palette, " ╮")}`
 		: paintFrame(section, palette, "╮");
-	const fill = Math.max(
-		0,
-		safeWidth - CROWN_PREFIX_WIDTH - visibleWidth(section.title) - 1 - visibleWidth(tail),
-	);
+	const tailWidth = section.summary ? 1 + visibleWidth(section.summary) + 2 : 1;
+	const fill = Math.max(0, safeWidth - CROWN_PREFIX_WIDTH - visibleWidth(section.title) - 1 - tailWidth);
 	const jewelRole: PaletteRole = section.lit ?? section.hue ?? "muted";
 	// A working frame's jewel pulses: ✦ hollows to ✧, and an icon, whose shape carries meaning, dims instead.
 	const breathing = section.lit === "working" && pulse;
@@ -1472,14 +1663,17 @@ function panelRows(
 			? palette.paintTint(jewelRole, section.icon, 0.3)
 			: palette.paint(jewelRole, section.icon)
 		: palette.paint(jewelRole, breathing ? "✧" : "✦");
-	const crown = `${paintFrame(section, palette, "╭─ ")}${jewel} ${title} ${paintFrame(section, palette, "─".repeat(fill))}${tail}`;
+	const rawCrown = `${paintFrame(section, palette, "╭─ ")}${jewel} ${title} ${paintFrame(section, palette, "─".repeat(fill))}${tail}`;
+	const crown = fill > 0 ? rawCrown : fitToWidth(rawCrown, safeWidth);
 	const edge = paintFrame(section, palette, "│");
-	return [
-		truncateToWidth(crown, safeWidth, ""),
-		...rows.map((row) => `${edge} ${fitToWidth(row, innerWidth)} ${edge}`),
-		paintFrame(section, palette, `╰${"─".repeat(safeWidth - 2)}╯`),
-		"",
-	];
+	const result = new Array<string>(rows.length + 3);
+	result[0] = crown;
+	for (let i = 0; i < rows.length; i += 1) {
+		result[i + 1] = `${edge} ${fitToWidth(rows[i]!, innerWidth)} ${edge}`;
+	}
+	result[rows.length + 1] = paintFrame(section, palette, `╰${"─".repeat(safeWidth - 2)}╯`);
+	result[rows.length + 2] = "";
+	return result;
 }
 
 /** The frameless style: a heading that takes the state color when lit, rows, and a spacer. */
@@ -1503,6 +1697,7 @@ function renderGroups(
 	theme: ThemeLike,
 	now: number,
 	style: SidebarStyle,
+	preFitUnsectioned: boolean,
 ): string[] {
 	const rendered: string[] = [];
 	const pulse = Math.floor(now / SIDEBAR_ANIMATION_INTERVAL_MS) % 2 === 1;
@@ -1510,14 +1705,17 @@ function renderGroups(
 	while (index < groups.length) {
 		const group = groups[index];
 		if (!group?.section) {
-			rendered.push(...(group?.rows ?? []));
+			const groupRows = group ? materializeGroupRows(group) : [];
+			for (const row of groupRows) {
+				rendered.push(preFitUnsectioned && row !== "" ? fitToWidth(row, width) : row);
+			}
 			index += 1;
 			continue;
 		}
 		const section = group.section;
 		const rows: string[] = [];
 		while (groups[index]?.section?.id === section.id) {
-			rows.push(...(groups[index]?.rows ?? []));
+			rows.push(...materializeGroupRows(groups[index]!));
 			index += 1;
 		}
 		rendered.push(
@@ -1764,67 +1962,98 @@ export function renderSidebarLines(
 		const panel = contributed.get(entry.id);
 		if (!panel) continue;
 		availableVisible = true;
-		const metered =
-			panel.keyValues?.filter(
-				(row) => (row.progress !== undefined || row.sparkline !== undefined) && !row.heading,
-			) ?? [];
-		// Value columns align only when every segmented meter row has the same number of columns.
-		const segmentCounts = new Set(
-			metered.flatMap((row) => (row.valueSegments ? [row.valueSegments.length] : [])),
-		);
-		const segmentWidths =
-			segmentCounts.size === 1
-				? Array.from({ length: [...segmentCounts][0] ?? 0 }, (_, index) =>
-						Math.max(0, ...metered.map((row) => visibleWidth(row.valueSegments?.[index]?.text ?? ""))),
-					)
-				: undefined;
-		// Plain (unmetered) rows align per column count: rows with the same number of columns share widths.
-		const plain =
-			panel.keyValues?.filter(
-				(row) => row.progress === undefined && row.sparkline === undefined && !row.heading,
-			) ?? [];
-		const plainWidthsByCount = new Map<number, number[]>();
-		for (const count of new Set(
-			plain.flatMap((row) => (row.valueSegments ? [row.valueSegments.length] : [])),
-		)) {
-			const group = plain.filter((row) => row.valueSegments?.length === count);
-			if (group.length < 2) continue;
-			plainWidthsByCount.set(
-				count,
-				Array.from({ length: count }, (_, index) =>
-					Math.max(0, ...group.map((row) => visibleWidth(row.valueSegments?.[index]?.text ?? ""))),
-				),
-			);
+		let nonEmptyRowCount = 0;
+		if (panel.keyValues?.length) {
+			nonEmptyRowCount = panel.keyValues.length;
+		} else {
+			for (let i = 0; i < panel.rows.length; i += 1) {
+				if (panel.rows[i]?.text) nonEmptyRowCount += 1;
+			}
 		}
-		const segmentsOf = (row: SidebarPanelKeyValueRow): Segments | undefined => {
-			if (!row.valueSegments) return undefined;
-			const widths = row.heading
-				? undefined
-				: row.progress !== undefined || row.sparkline !== undefined
-					? segmentWidths
-					: plainWidthsByCount.get(row.valueSegments.length);
-			return {
-				parts: row.valueSegments.map((part) => ({ text: part.text, color: parseHexColor(part.color) })),
-				...(widths && row.valueSegments.length === widths.length ? { widths } : {}),
-			};
-		};
-		// Meters share label and value columns only in panels that opt in with value columns, so panels
-		// without `valueSegments` keep their current layout.
-		const columns =
-			metered.length > 1 && metered.some((row) => row.valueSegments)
-				? {
-						label: Math.max(0, ...metered.map((row) => visibleWidth(row.label))),
-						value: Math.max(
-							0,
-							...metered.map((row) => {
-								const segments = segmentsOf(row);
-								return segments ? visibleWidth(alignedSegments(segments)) : visibleWidth(row.value);
-							}),
-						),
+		const rowCount = nonEmptyRowCount > 0 ? nonEmptyRowCount : 1;
+		ordered.push({
+			name: `contributed:${panel.id}`,
+			section: {
+				id: panel.id,
+				title: panel.title || panel.id,
+				hue: panel.role ?? "accent",
+				...(config.nerdFont ? { icon: CONTRIBUTED_PANEL_ICON } : {}),
+			},
+			rowCount,
+			renderRows: () => {
+				if (!panel.keyValues?.length) {
+					const plainRows: string[] = [];
+					for (let i = 0; i < panel.rows.length; i += 1) {
+						const row = panel.rows[i]!;
+						if (!row.text) continue;
+						plainRows.push(
+							palette.paintColor(
+								parseHexColor(row.color),
+								row.role ?? panel.role ?? "primary",
+								clipToWidth(row.text, contentWidth),
+							),
+						);
 					}
-				: undefined;
-		const rows = panel.keyValues?.length
-			? panel.keyValues.map((row) =>
+					return plainRows.length > 0 ? plainRows : [palette.paint("dim", "No data")];
+				}
+				const metered = panel.keyValues.filter(
+					(row) => (row.progress !== undefined || row.sparkline !== undefined) && !row.heading,
+				);
+				// Value columns align only when every segmented meter row has the same number of columns.
+				const segmentCounts = new Set(
+					metered.flatMap((row) => (row.valueSegments ? [row.valueSegments.length] : [])),
+				);
+				const segmentWidths =
+					segmentCounts.size === 1
+						? Array.from({ length: [...segmentCounts][0] ?? 0 }, (_, index) =>
+								Math.max(0, ...metered.map((row) => visibleWidth(row.valueSegments?.[index]?.text ?? ""))),
+							)
+						: undefined;
+				// Plain (unmetered) rows align per column count: rows with the same number of columns share widths.
+				const plain = panel.keyValues.filter(
+					(row) => row.progress === undefined && row.sparkline === undefined && !row.heading,
+				);
+				const plainWidthsByCount = new Map<number, number[]>();
+				for (const count of new Set(
+					plain.flatMap((row) => (row.valueSegments ? [row.valueSegments.length] : [])),
+				)) {
+					const group = plain.filter((row) => row.valueSegments?.length === count);
+					if (group.length < 2) continue;
+					plainWidthsByCount.set(
+						count,
+						Array.from({ length: count }, (_, index) =>
+							Math.max(0, ...group.map((row) => visibleWidth(row.valueSegments?.[index]?.text ?? ""))),
+						),
+					);
+				}
+				const segmentsOf = (row: SidebarPanelKeyValueRow): Segments | undefined => {
+					if (!row.valueSegments) return undefined;
+					const widths = row.heading
+						? undefined
+						: row.progress !== undefined || row.sparkline !== undefined
+							? segmentWidths
+							: plainWidthsByCount.get(row.valueSegments.length);
+					return {
+						parts: row.valueSegments.map((part) => ({ text: part.text, color: parseHexColor(part.color) })),
+						...(widths && row.valueSegments.length === widths.length ? { widths } : {}),
+					};
+				};
+				// Meters share label and value columns only in panels that opt in with value columns, so panels
+				// without `valueSegments` keep their current layout.
+				const columns =
+					metered.length > 1 && metered.some((row) => row.valueSegments)
+						? {
+								label: Math.max(0, ...metered.map((row) => visibleWidth(row.label))),
+								value: Math.max(
+									0,
+									...metered.map((row) => {
+										const segments = segmentsOf(row);
+										return segments ? visibleWidth(alignedSegments(segments)) : visibleWidth(row.value);
+									}),
+								),
+							}
+						: undefined;
+				return panel.keyValues.map((row) =>
 					row.heading
 						? headingRow(
 								row.label,
@@ -1867,21 +2096,8 @@ export function renderSidebarLines(
 										}
 									: undefined,
 							),
-				)
-			: panel.rows
-					.filter((row) => row.text)
-					.map((row) =>
-						palette.paintColor(parseHexColor(row.color), row.role ?? panel.role ?? "primary", row.text),
-					);
-		ordered.push({
-			name: `contributed:${panel.id}`,
-			section: {
-				id: panel.id,
-				title: panel.title || panel.id,
-				hue: panel.role ?? "accent",
-				...(config.nerdFont ? { icon: CONTRIBUTED_PANEL_ICON } : {}),
+				);
 			},
-			rows: rows.length > 0 ? rows : [palette.paint("dim", "No data")],
 			dropRank: DROP_RANK.contributed,
 		});
 	}
@@ -1900,6 +2116,7 @@ export function renderSidebarLines(
 	const anchor = config.sidebarAnchor;
 	// Bottom-anchored, the last panel's spacer is not drawn, so the stack has one more row to use.
 	const stackHeight = anchor === "bottom" ? safeHeight + 1 : safeHeight;
+	const preFitted = style === "framed" && panelWidth >= 4;
 	return renderDock(
 		renderGroups(
 			composeGroups(placeSummaries(ordered, headingWidth, contentWidth, style), stackHeight, style),
@@ -1908,12 +2125,14 @@ export function renderSidebarLines(
 			theme,
 			now,
 			style,
+			preFitted,
 		),
 		safeWidth,
 		safeHeight,
 		palette,
 		resizing,
 		anchor,
+		preFitted,
 	);
 }
 
@@ -1948,27 +2167,75 @@ function renderSidebarError(error: unknown, width: number, height: number, resiz
 	return renderDock(["Sidebar unavailable", detail], safeWidth, safeHeight, plain, resizing);
 }
 
+/** Bucket `now` to the finest wall-clock unit that can visibly change the rendered sidebar. */
+function sidebarTimeBucket(snapshot: SidebarSnapshot, now: number): number {
+	if (snapshot.activity === "working" || snapshot.runActivity.phase === "running") {
+		return Math.floor(now / SIDEBAR_ANIMATION_INTERVAL_MS);
+	}
+	if (isCompletionGlowing(snapshot.runActivity, now)) return -1;
+	if (snapshot.sessionRecap.lastRunAt !== undefined) {
+		return -2 - Math.floor(Math.max(0, now - snapshot.sessionRecap.lastRunAt) / 60_000);
+	}
+	return 0;
+}
+
 export function createSidebarComponent(options: SidebarComponentOptions): Component {
 	const imageOwner = {};
+	const colorEnabled = options.colorEnabled ?? true;
+	let cached:
+		| {
+				snapshot: SidebarSnapshot;
+				config: AtelierConfig;
+				width: number;
+				height: number;
+				resizing: boolean;
+				suspendPlot: boolean;
+				timeBucket: number;
+				lines: string[];
+		  }
+		| undefined;
 	return {
 		render(width) {
 			const height = options.getHeight();
 			let resizing = false;
 			try {
 				resizing = options.isResizing?.() ?? false;
-				return renderSidebarLines(options.getSnapshot(), options.getConfig(), options.theme, width, height, {
-					colorEnabled: options.colorEnabled ?? true,
+				const snapshot = options.getSnapshot();
+				const config = options.getConfig();
+				const suspendPlot = options.canRenderImages?.() === false;
+				const now = Date.now();
+				const timeBucket = sidebarTimeBucket(snapshot, now);
+				if (
+					cached &&
+					cached.snapshot === snapshot &&
+					cached.config === config &&
+					cached.width === width &&
+					cached.height === height &&
+					cached.resizing === resizing &&
+					cached.suspendPlot === suspendPlot &&
+					cached.timeBucket === timeBucket
+				) {
+					return cached.lines;
+				}
+				const lines = renderSidebarLines(snapshot, config, options.theme, width, height, {
+					colorEnabled,
+					now,
 					resizing,
 					chartGraphics: {
 						imageOwner: options.canRenderImages ? imageOwner : undefined,
-						suspendPlot: options.canRenderImages?.() === false,
+						suspendPlot,
 					},
 				});
+				cached = { snapshot, config, width, height, resizing, suspendPlot, timeBucket, lines };
+				return lines;
 			} catch (error) {
+				cached = undefined;
 				return renderSidebarError(error, width, height, resizing);
 			}
 		},
-		invalidate() {},
+		invalidate() {
+			cached = undefined;
+		},
 	};
 }
 

@@ -1,10 +1,10 @@
-import { type Component, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { type Component, visibleWidth } from "@earendil-works/pi-tui";
 import { DEFAULT_CONFIG } from "./config.js";
 import { isFooterFieldId } from "./display.js";
 import { formatTokens } from "./metrics.js";
 import { type AtelierPalette, createPalette, type PaletteRole, type ThemeLike } from "./palette.js";
 import { responsePerformanceValues } from "./run-activity.js";
-import { PLACEHOLDER, sanitizeInline } from "./text.js";
+import { clipToWidth, PLACEHOLDER, sanitizeInline } from "./text.js";
 import type {
 	AtelierConfig,
 	AtelierMetrics,
@@ -196,7 +196,7 @@ const SEGMENT_ITEMS: Record<SegmentId, (context: ItemContext) => FooterItem[]> =
 		if (model) {
 			const paint = (text: string) =>
 				icon(symbols.model, palette.paint("accent", theme.bold(text)), "accent");
-			items.push(item("model", paint(model), paint(truncateToWidth(model, 24, "…"))));
+			items.push(item("model", paint(model), paint(clipToWidth(model, 24, "…"))));
 		}
 		const thinking = state.thinkingLevel && shows("thinking") ? sanitizeInline(state.thinkingLevel) : "";
 		if (thinking) {
@@ -211,13 +211,13 @@ const SEGMENT_ITEMS: Record<SegmentId, (context: ItemContext) => FooterItem[]> =
 		const workspace = state.workspaceLabel && shows("workspace") ? sanitizeInline(state.workspaceLabel) : "";
 		if (workspace) {
 			const paint = (text: string) => icon(symbols.workspace, palette.paint("cache", text), "cache");
-			items.push(item("workspace", paint(workspace), paint(truncateToWidth(workspace, 18, "…"))));
+			items.push(item("workspace", paint(workspace), paint(clipToWidth(workspace, 18, "…"))));
 		}
 		const branch = state.branch && shows("branch") ? sanitizeInline(state.branch) : "";
 		if (branch) {
 			const dirty = state.dirty ? palette.paint("warning", "*") : "";
 			const paint = (text: string) => icon(symbols.git, `${palette.paint("input", text)}${dirty}`, "input");
-			items.push(item("git", paint(branch), paint(truncateToWidth(branch, 18, "…"))));
+			items.push(item("git", paint(branch), paint(clipToWidth(branch, 18, "…"))));
 		}
 		return items;
 	},
@@ -310,26 +310,51 @@ function buildItems(context: ItemContext): FooterItem[] {
 		.map((footerItem) => (compactDensity ? { ...footerItem, full: footerItem.compact } : footerItem));
 }
 
-interface PlacedItem extends FooterItem {
-	zone: FooterZone;
-}
-
 function renderZone(
 	items: readonly PlacedItem[],
-	compactIds: ReadonlySet<FooterItemId>,
+	activeFlags: Uint8Array,
+	compactFlags: Uint8Array,
+	side: FooterZone,
 	palette: AtelierPalette,
 	separator: string,
-): string {
-	return items
-		.map((placed, index) => {
-			const text = compactIds.has(placed.id) ? placed.compact : placed.full;
-			const previous = items[index - 1];
-			if (!previous) return text;
-			const group = ITEM_META[placed.id].group;
-			if (ITEM_META[previous.id].group !== group) return `${palette.paint("dim", ` ${separator} `)}${text}`;
-			return `${group === "model" || group === "workspace" ? palette.paint("dim", " · ") : "  "}${text}`;
-		})
-		.join("");
+): { text: string; width: number } {
+	let text = "";
+	let prevGroup: string | undefined;
+	let width = 0;
+	const sepPainted = palette.paint("dim", ` ${separator} `);
+	const dotPainted = palette.paint("dim", " · ");
+	const sepWidth = visibleWidth(separator) + 2;
+	for (let i = 0; i < items.length; i += 1) {
+		if (activeFlags[i] === 0) continue;
+		const placed = items[i]!;
+		if (placed.zone !== side) continue;
+		const useCompact = compactFlags[i] === 1;
+		const piece = useCompact ? placed.compact : placed.full;
+		const pieceWidth = useCompact ? placed.compactWidth : placed.fullWidth;
+		const group = ITEM_META[placed.id].group;
+		if (prevGroup !== undefined) {
+			if (prevGroup !== group) {
+				text += sepPainted;
+				width += sepWidth;
+			} else if (group === "model" || group === "workspace") {
+				text += dotPainted;
+				width += 3;
+			} else {
+				text += "  ";
+				width += 2;
+			}
+		}
+		text += piece;
+		width += pieceWidth;
+		prevGroup = group;
+	}
+	return { text, width };
+}
+
+interface PlacedItem extends FooterItem {
+	zone: FooterZone;
+	fullWidth: number;
+	compactWidth: number;
 }
 
 /** Fit items to `width`: drop optional items, then fall back to compact forms. */
@@ -340,82 +365,113 @@ function compose(
 	separator: string,
 	flow: boolean,
 ): string {
-	const active = [...items];
-	const compactIds = new Set<FooterItemId>();
-	const zone = (side: FooterZone) =>
-		renderZone(
-			active.filter((placed) => placed.zone === side),
-			compactIds,
-			palette,
-			separator,
-		);
-	const flowGap = visibleWidth(` ${separator} `);
-	const measured = () => {
-		const leftText = zone("left");
-		const rightText = zone("right");
-		return (
-			visibleWidth(leftText) + visibleWidth(rightText) + (leftText && rightText ? (flow ? flowGap : 2) : 0)
-		);
+	const count = items.length;
+	if (count === 0) return "";
+	const activeFlags = new Uint8Array(count);
+	activeFlags.fill(1);
+	const compactFlags = new Uint8Array(count);
+	const sepWidth = visibleWidth(separator) + 2;
+	const flowGap = sepWidth;
+
+	const measured = (): number => {
+		let leftW = 0;
+		let rightW = 0;
+		let hasLeft = false;
+		let hasRight = false;
+		let prevLeftGroup: string | undefined;
+		let prevRightGroup: string | undefined;
+		for (let i = 0; i < count; i += 1) {
+			if (activeFlags[i] === 0) continue;
+			const placed = items[i]!;
+			const w = compactFlags[i] === 1 ? placed.compactWidth : placed.fullWidth;
+			const group = ITEM_META[placed.id].group;
+			if (placed.zone === "left") {
+				if (hasLeft) {
+					leftW += prevLeftGroup !== group ? sepWidth : group === "model" || group === "workspace" ? 3 : 2;
+				}
+				leftW += w;
+				hasLeft = true;
+				prevLeftGroup = group;
+			} else {
+				if (hasRight) {
+					rightW += prevRightGroup !== group ? sepWidth : group === "model" || group === "workspace" ? 3 : 2;
+				}
+				rightW += w;
+				hasRight = true;
+				prevRightGroup = group;
+			}
+		}
+		return leftW + rightW + (hasLeft && hasRight ? (flow ? flowGap : 2) : 0);
 	};
-	const dropped: PlacedItem[] = [];
-	const drop = (candidates: readonly PlacedItem[]): void => {
-		for (const candidate of candidates) {
+
+	const dropped: number[] = [];
+	const drop = (indices: readonly number[]): void => {
+		for (let i = 0; i < indices.length; i += 1) {
 			if (measured() <= width) return;
-			const index = active.indexOf(candidate);
-			if (index < 0) continue;
-			active.splice(index, 1);
-			dropped.push(candidate);
+			const idx = indices[i]!;
+			if (activeFlags[idx] === 0) continue;
+			activeFlags[idx] = 0;
+			dropped.push(idx);
 		}
 	};
 
-	const droppable = active
-		.filter((placed) => !isRequired(placed))
-		.sort((a, b) => ITEM_META[a.id].dropRank - ITEM_META[b.id].dropRank);
+	const droppable: number[] = [];
+	for (let i = 0; i < count; i += 1) {
+		if (!isRequired(items[i]!)) droppable.push(i);
+	}
+	droppable.sort((a, b) => ITEM_META[items[a]!.id].dropRank - ITEM_META[items[b]!.id].dropRank);
+
 	// Response performance yields before contributed statuses and the menu.
-	drop(droppable.filter((placed) => placed.id === "performance"));
+	drop(droppable.filter((i) => items[i]!.id === "performance"));
 	// Long contributed statuses must not force the rest of the rail into compact form.
-	drop(droppable.filter((placed) => ITEM_META[placed.id].dropRank === 0));
+	drop(droppable.filter((i) => ITEM_META[items[i]!.id].dropRank === 0));
 
 	// Give up secondary detail first; retain the model and prompt icons.
-	if (measured() > width) compactIds.add("context");
 	if (measured() > width) {
-		for (const placed of active) {
-			if (placed.id !== "activity" && placed.full !== placed.compact) compactIds.add(placed.id);
+		for (let i = 0; i < count; i += 1) {
+			if (items[i]!.id === "context") compactFlags[i] = 1;
+		}
+	}
+	if (measured() > width) {
+		for (let i = 0; i < count; i += 1) {
+			if (activeFlags[i] === 0) continue;
+			const placed = items[i]!;
+			if (placed.id !== "activity" && placed.full !== placed.compact) compactFlags[i] = 1;
 		}
 	}
 	drop(droppable);
-	for (const placed of active.filter(isRequired)) {
+	for (let i = 0; i < count; i += 1) {
+		if (activeFlags[i] === 0) continue;
+		const placed = items[i]!;
+		if (!isRequired(placed)) continue;
 		if (measured() <= width) break;
-		if (placed.full !== placed.compact) compactIds.add(placed.id);
+		if (placed.full !== placed.compact) compactFlags[i] = 1;
 	}
 	// Dropping stops at the first fit, so a wide late drop can free room for a narrow early one,
 	// such as Pi. Bring dropped items back, most important first, wherever they still fit.
-	for (const candidate of dropped.reverse()) {
+	for (let d = dropped.length - 1; d >= 0; d -= 1) {
 		if (measured() > width) break;
-		const previous = [...active];
-		active.splice(
-			0,
-			active.length,
-			...items.filter((placed) => placed === candidate || previous.includes(placed)),
-		);
-		if (measured() > width) active.splice(0, active.length, ...previous);
+		const idx = dropped[d]!;
+		activeFlags[idx] = 1;
+		if (measured() > width) activeFlags[idx] = 0;
 	}
 
 	// A clipped header would hide essential state from the complete footer below.
 	if (flow && measured() > width) return "";
 
-	const leftText = zone("left");
-	const rightText = zone("right");
+	const left = renderZone(items, activeFlags, compactFlags, "left", palette, separator);
+	const right = renderZone(items, activeFlags, compactFlags, "right", palette, separator);
 	if (flow) {
-		return truncateToWidth(
-			[leftText, rightText].filter(Boolean).join(palette.paint("dim", ` ${separator} `)),
-			width,
-			"",
-		);
+		const joined =
+			left.text && right.text
+				? `${left.text}${palette.paint("dim", ` ${separator} `)}${right.text}`
+				: left.text || right.text;
+		return clipToWidth(joined, width);
 	}
-	const gap = width - visibleWidth(leftText) - visibleWidth(rightText);
-	if (leftText && rightText && gap >= 2) return `${leftText}${" ".repeat(gap)}${rightText}`;
-	return truncateToWidth([leftText, rightText].filter(Boolean).join("  "), width, "");
+	const gap = width - left.width - right.width;
+	if (left.text && right.text && gap >= 2) return `${left.text}${" ".repeat(gap)}${right.text}`;
+	const joined = left.text && right.text ? `${left.text}  ${right.text}` : left.text || right.text;
+	return clipToWidth(joined, width);
 }
 
 export interface FooterRenderOptions {
@@ -447,6 +503,15 @@ function renderFooter(
 		state.activity === "working" && config.density !== "compact"
 			? items.find((footerItem) => footerItem.id === "activity")?.full
 			: undefined;
+	const toPlaced = (footerItem: FooterItem, zone: FooterZone): PlacedItem => {
+		const fullWidth = visibleWidth(footerItem.full);
+		return {
+			...footerItem,
+			zone,
+			fullWidth,
+			compactWidth: footerItem.compact === footerItem.full ? fullWidth : visibleWidth(footerItem.compact),
+		};
+	};
 	let placed: PlacedItem[];
 	if (surface === "telemetry") {
 		const { metrics } = state;
@@ -462,14 +527,13 @@ function renderFooter(
 		};
 		placed = items
 			.filter((footerItem) => !ITEM_META[footerItem.id].header && available[footerItem.id] !== false)
-			.map((footerItem) => ({
-				...footerItem,
-				zone: footerItem.id === "performance" || footerItem.id === "menu" ? "right" : "left",
-			}));
+			.map((footerItem) =>
+				toPlaced(footerItem, footerItem.id === "performance" || footerItem.id === "menu" ? "right" : "left"),
+			);
 	} else {
 		placed = items
 			.filter((footerItem) => surface === "all" || ITEM_META[footerItem.id].header)
-			.map((footerItem) => ({ ...footerItem, zone: ITEM_META[footerItem.id].zone }));
+			.map((footerItem) => toPlaced(footerItem, ITEM_META[footerItem.id].zone));
 	}
 	const line = compose(placed, width, palette, symbols.separator, surface === "header");
 	if (
@@ -479,7 +543,7 @@ function renderFooter(
 	) {
 		return { line: `${" ".repeat(Math.max(0, width - visibleWidth(line)))}${line}`, workingActivity };
 	}
-	return { line: truncateToWidth(line, width, ""), workingActivity };
+	return { line: clipToWidth(line, width), workingActivity };
 }
 
 export function renderFooterLine(
@@ -534,21 +598,45 @@ export function createFooterComponent(options: FooterComponentOptions): AtelierF
 		}, WORKING_ANIMATION_INTERVAL_MS);
 	};
 
+	const colorEnabled = options.colorEnabled ?? true;
+	interface SurfaceCache {
+		state: FooterState;
+		config: AtelierConfig;
+		width: number;
+		workingDots: string;
+		line: string;
+		animating: boolean;
+	}
+	const surfaceCache: Record<FooterSurface, SurfaceCache | undefined> = {
+		all: undefined,
+		header: undefined,
+		telemetry: undefined,
+	};
+
 	const renderSurface = (width: number, surface: FooterSurface): string => {
-		const { line, workingActivity } = renderFooter(
-			options.getState(),
-			options.getConfig(),
-			options.theme,
-			width,
-			{
-				colorEnabled: options.colorEnabled ?? true,
-				workingDots: WORKING_DOT_FRAMES[frameIndex] ?? WORKING_DOT_FRAMES[0],
-				surface,
-			},
-		);
+		const state = options.getState();
+		const config = options.getConfig();
+		const workingDots = WORKING_DOT_FRAMES[frameIndex] ?? WORKING_DOT_FRAMES[0];
+		const cached = surfaceCache[surface];
+		if (
+			cached &&
+			cached.state === state &&
+			cached.config === config &&
+			cached.width === width &&
+			cached.workingDots === workingDots
+		) {
+			if (surface !== "telemetry") syncAnimation(cached.animating);
+			return cached.line;
+		}
+		const { line, workingActivity } = renderFooter(state, config, options.theme, width, {
+			colorEnabled,
+			workingDots,
+			surface,
+		});
+		const animating = workingActivity !== undefined && line.includes(workingActivity);
 		// Animate only while the full working label is on screen; the telemetry row never shows it.
-		if (surface !== "telemetry")
-			syncAnimation(workingActivity !== undefined && line.includes(workingActivity));
+		if (surface !== "telemetry") syncAnimation(animating);
+		surfaceCache[surface] = { state, config, width, workingDots, line, animating };
 		return line;
 	};
 
@@ -563,7 +651,11 @@ export function createFooterComponent(options: FooterComponentOptions): AtelierF
 			const line = renderSurface(Math.max(0, width - 4), "telemetry");
 			return line ? [`  ${line}  `] : [];
 		},
-		invalidate() {},
+		invalidate() {
+			surfaceCache.all = undefined;
+			surfaceCache.header = undefined;
+			surfaceCache.telemetry = undefined;
+		},
 		dispose() {
 			if (disposed) return;
 			disposed = true;

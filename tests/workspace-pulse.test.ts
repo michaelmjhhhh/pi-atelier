@@ -323,13 +323,12 @@ describe("inspectWorkspacePulse", () => {
 				.fn()
 				.mockResolvedValueOnce(result("true\n/repo\n"))
 				.mockResolvedValueOnce(result(`# branch.oid abc\0# branch.head main\0${record}\0`))
-				.mockResolvedValueOnce(result("tree-id\n"))
 				.mockResolvedValueOnce(result(diff));
 			await expect(inspectWorkspacePulse({ exec, cwd: "/repo" })).resolves.toMatchObject({
 				kind: "available",
 				snapshot: { trackedFiles: 1, conflicts, submodules, linesAdded },
 			});
-			expect(exec).toHaveBeenCalledTimes(4);
+			expect(exec).toHaveBeenCalledTimes(3);
 		},
 	);
 
@@ -346,7 +345,6 @@ describe("inspectWorkspacePulse", () => {
 			.fn()
 			.mockResolvedValueOnce(result("true\n/repo\n"))
 			.mockResolvedValueOnce(result(status))
-			.mockResolvedValueOnce(result("tree-id\n"))
 			.mockResolvedValueOnce(result(""));
 
 		const inspection = await inspectWorkspacePulse({ exec, cwd: "/repo" });
@@ -385,7 +383,6 @@ describe("inspectWorkspacePulse", () => {
 			.fn()
 			.mockResolvedValueOnce(result("true\n/repo\n"))
 			.mockResolvedValueOnce(result(status))
-			.mockResolvedValueOnce(result("tree-id\n"))
 			.mockResolvedValueOnce(result(numstat));
 
 		const inspection = await inspectWorkspacePulse({ exec, cwd: "/repo" });
@@ -420,16 +417,22 @@ describe("inspectWorkspacePulse", () => {
 		expect(exec).toHaveBeenNthCalledWith(
 			2,
 			"git",
-			["-C", "/repo", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"],
+			[
+				"--no-optional-locks",
+				"-C",
+				"/repo",
+				"status",
+				"--porcelain=v2",
+				"-z",
+				"--branch",
+				"--untracked-files=all",
+			],
 			{ timeout: 2_000 },
 		);
-		expect(exec).toHaveBeenNthCalledWith(3, "git", ["-C", "/repo", "rev-parse", "--verify", "HEAD^{tree}"], {
-			timeout: 2_000,
-		});
 		expect(exec).toHaveBeenNthCalledWith(
-			4,
+			3,
 			"git",
-			["-C", "/repo", "diff", "--numstat", "-z", "--find-renames", "tree-id", "--"],
+			["--no-optional-locks", "-C", "/repo", "diff", "--numstat", "-z", "--find-renames", "abc", "--"],
 			{ timeout: 2_000 },
 		);
 	});
@@ -484,7 +487,6 @@ describe("inspectWorkspacePulse", () => {
 					].join("\0"),
 				),
 			)
-			.mockResolvedValueOnce(result("", 128, "fatal: Needed a single revision"))
 			.mockResolvedValueOnce(result("7\t0\tfirst.ts\0"));
 
 		const inspection = await inspectWorkspacePulse({ exec, cwd: "/repo" });
@@ -494,10 +496,84 @@ describe("inspectWorkspacePulse", () => {
 			branch: "main",
 			snapshot: { trackedFiles: 1, linesAdded: 7 },
 		});
+		expect(exec).toHaveBeenCalledTimes(3);
 		expect(exec).toHaveBeenLastCalledWith(
 			"git",
 			expect.arrayContaining(["4b825dc642cb6eb9a060e54bf8d69288fbee4904"]),
 			{ timeout: 2_000 },
 		);
+	});
+
+	it("skips discovery when knownRoot marker is valid and rediscovers when it changes", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "atelier-known-root-"));
+		const sub = join(repo, "sub");
+		mkdirSync(join(repo, ".git"));
+		mkdirSync(sub);
+		try {
+			const fastExec = vi.fn().mockResolvedValueOnce(result("# branch.oid abc\0# branch.head main\0"));
+			await expect(
+				inspectWorkspacePulse({ exec: fastExec, cwd: sub, knownRoot: repo }),
+			).resolves.toMatchObject({
+				kind: "available",
+				root: repo,
+				relativeCwd: "sub",
+				branch: "main",
+			});
+			expect(fastExec).toHaveBeenCalledOnce();
+
+			const fallbackExec = vi
+				.fn()
+				.mockResolvedValueOnce(result("", 128, "fatal: not a git repository"))
+				.mockResolvedValueOnce(result("", 128, "fatal: not a git repository"));
+			await expect(inspectWorkspacePulse({ exec: fallbackExec, cwd: sub, knownRoot: repo })).resolves.toEqual(
+				{ kind: "not-repo" },
+			);
+			expect(fallbackExec).toHaveBeenCalledTimes(2);
+
+			// Removing the cached root's `.git` marker forces rediscovery (e.g. falling back to an enclosing repo).
+			rmSync(join(repo, ".git"), { recursive: true, force: true });
+			const removedMarkerExec = vi
+				.fn()
+				.mockResolvedValueOnce(result("true\n/enclosing\n"))
+				.mockResolvedValueOnce(result("# branch.oid def\0# branch.head outer\0"));
+			await expect(
+				inspectWorkspacePulse({ exec: removedMarkerExec, cwd: sub, knownRoot: repo }),
+			).resolves.toMatchObject({
+				kind: "available",
+				root: "/enclosing",
+				branch: "outer",
+			});
+			expect(removedMarkerExec).toHaveBeenNthCalledWith(
+				1,
+				"git",
+				["rev-parse", "--is-inside-work-tree", "--show-toplevel"],
+				{ cwd: sub, timeout: 2_000 },
+			);
+
+			// Creating a nested `.git` marker between cwd and knownRoot forces rediscovery of the nested repo.
+			mkdirSync(join(repo, ".git"));
+			const nested = join(repo, "packages", "nested");
+			mkdirSync(join(nested, ".git"), { recursive: true });
+			const nestedExec = vi
+				.fn()
+				.mockResolvedValueOnce(result(`true\n${nested}\n`))
+				.mockResolvedValueOnce(result("# branch.oid ghi\0# branch.head nested-main\0"));
+			await expect(
+				inspectWorkspacePulse({ exec: nestedExec, cwd: nested, knownRoot: repo }),
+			).resolves.toMatchObject({
+				kind: "available",
+				root: nested,
+				relativeCwd: "",
+				branch: "nested-main",
+			});
+			expect(nestedExec).toHaveBeenNthCalledWith(
+				1,
+				"git",
+				["rev-parse", "--is-inside-work-tree", "--show-toplevel"],
+				{ cwd: nested, timeout: 2_000 },
+			);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
 	});
 });

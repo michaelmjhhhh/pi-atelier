@@ -162,8 +162,11 @@ export function isSubagentUsageEventForSession(
 	return typeof event.runId === "string" && sessionSubagentReferences(entries).runIds.includes(event.runId);
 }
 
-async function readArtifactJson(path: string): Promise<Record<string, unknown> | undefined> {
-	return record(JSON.parse((await readBoundedFile(path, MAX_BYTES)).toString("utf8")));
+async function readArtifactJson(
+	path: string,
+	signal?: AbortSignal,
+): Promise<Record<string, unknown> | undefined> {
+	return record(JSON.parse((await readBoundedFile(path, MAX_BYTES, signal)).toString("utf8")));
 }
 
 interface SessionIdentity {
@@ -179,6 +182,42 @@ interface StatusExpansion {
 	historySources: SubagentCostSource[];
 }
 
+const IO_CONCURRENCY = 16;
+
+async function mapConcurrent<T, R>(
+	items: readonly T[],
+	limit: number,
+	worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+	const results = new Array<R>(items.length);
+	let nextIndex = 0;
+	const runWorker = async (): Promise<void> => {
+		while (nextIndex < items.length) {
+			const current = nextIndex;
+			nextIndex += 1;
+			results[current] = await worker(items[current]!);
+		}
+	};
+	const workerCount = Math.min(limit, items.length);
+	await Promise.all(Array.from({ length: workerCount }, runWorker));
+	return results;
+}
+
+interface ProjectedStatus {
+	asyncDir: string;
+	runId: string;
+	childRunIds: string[];
+	childPaths: string[];
+	pendingRuns: string[];
+	isWorkflow: boolean;
+	historySource?: SubagentCostSource;
+	receiptRunIds?: string[];
+}
+
+type ProjectedStatusResult =
+	| ({ kind: "resolved" } & ProjectedStatus)
+	| { kind: "deferred"; asyncDir: string; runId: string };
+
 /** Follow session-owned async status files to child runs, workflow receipts, and history sources. */
 async function expandAsyncStatuses(
 	refs: MetadataReferences,
@@ -192,71 +231,145 @@ async function expandAsyncStatuses(
 		pendingRuns: new Set(),
 		historySources: [],
 	};
-	const asyncDirs = new Set(refs.asyncDirs.slice(0, MAX_FILES));
-	const enqueue = (asyncDir: string, rootId: string, id: string): void => {
-		if (id !== rootId && asyncDirs.size < MAX_FILES) asyncDirs.add(join(dirname(asyncDir), id));
+	const seenDirs = new Set(refs.asyncDirs.slice(0, MAX_FILES));
+	const deferredByRunId = new Map<string, string[]>();
+	let frontier = [...seenDirs];
+	const enqueue = (asyncDir: string, rootId: string, id: string, nextWave: string[]): void => {
+		if (id === rootId || seenDirs.size >= MAX_FILES) return;
+		const candidate = join(dirname(asyncDir), id);
+		if (seenDirs.has(candidate)) return;
+		seenDirs.add(candidate);
+		nextWave.push(candidate);
 	};
-	for (const asyncDir of asyncDirs) {
+	while (frontier.length > 0) {
 		if (signal?.aborted) return undefined;
-		let status: Record<string, unknown> | undefined;
-		try {
-			status = await readArtifactJson(join(asyncDir, "status.json"));
-		} catch {
-			// The reference stays unresolved and is counted as unavailable later.
-			continue;
-		}
-		const runId = status?.runId;
-		if (!status || typeof runId !== "string" || !expansion.runIds.has(runId)) continue;
-		if (!matchesSubagentSession(status.sessionId, session)) continue;
-		const steps = (Array.isArray(status.steps) ? status.steps : []).slice(0, MAX_FILES);
-		const childRefs = subagentMetadataReferences({
-			results: steps,
-			workflowChildren: status.workflowChildren,
-		});
-		for (const id of childRefs.runIds) expansion.runIds.add(id);
-		expansion.paths.push(...childRefs.paths);
-		if (typeof status.state === "string" && !TERMINAL_STATES.has(status.state)) {
-			expansion.pendingRuns.add(runId);
-			for (const step of steps.map(record)) {
-				if (typeof step?.runId === "string" && !TERMINAL_STATES.has(step.status))
-					expansion.pendingRuns.add(step.runId);
-			}
-		}
-		if (status.mode !== "workflow") {
-			expansion.historySources.push({
-				runId,
-				directory: asyncDir,
-				startedAt: nonNegative(status.startedAt),
-				steps: steps.map((raw) => {
-					const step = record(raw);
+		const nextWave: string[] = [];
+		// Process in bounded batches and project each status/receipt inside the worker so large JSON stays transient.
+		for (let offset = 0; offset < frontier.length; offset += IO_CONCURRENCY) {
+			if (signal?.aborted) return undefined;
+			const batch = frontier.slice(offset, offset + IO_CONCURRENCY);
+			const projected = await mapConcurrent(
+				batch,
+				IO_CONCURRENCY,
+				async (asyncDir): Promise<ProjectedStatusResult | undefined> => {
+					if (signal?.aborted) return undefined;
+					let status: Record<string, unknown> | undefined;
+					try {
+						status = await readArtifactJson(join(asyncDir, "status.json"), signal);
+					} catch {
+						// The reference stays unresolved and is counted as unavailable later.
+						return undefined;
+					}
+					if (signal?.aborted) return undefined;
+					const runId = status?.runId;
+					if (!status || typeof runId !== "string") return undefined;
+					if (!matchesSubagentSession(status.sessionId, session)) return undefined;
+					if (!expansion.runIds.has(runId)) {
+						// A parent workflow in the same batch may still introduce this run ID; defer and retry once known.
+						return { kind: "deferred", asyncDir, runId };
+					}
+					const steps = (Array.isArray(status.steps) ? status.steps : []).slice(0, MAX_FILES);
+					const childRefs = subagentMetadataReferences({
+						results: steps,
+						workflowChildren: status.workflowChildren,
+					});
+					const pendingRuns: string[] = [];
+					if (typeof status.state === "string" && !TERMINAL_STATES.has(status.state)) {
+						pendingRuns.push(runId);
+						for (const step of steps.map(record)) {
+							if (typeof step?.runId === "string" && !TERMINAL_STATES.has(step.status))
+								pendingRuns.push(step.runId);
+						}
+					}
+					if (status.mode !== "workflow") {
+						return {
+							kind: "resolved",
+							asyncDir,
+							runId,
+							childRunIds: childRefs.runIds,
+							childPaths: childRefs.paths,
+							pendingRuns,
+							isWorkflow: false,
+							historySource: {
+								runId,
+								directory: asyncDir,
+								startedAt: nonNegative(status.startedAt),
+								steps: steps.map((raw) => {
+									const step = record(raw);
+									return {
+										agent: typeof step?.agent === "string" ? step.agent : "",
+										startedAt: nonNegative(step?.startedAt),
+									};
+								}),
+							},
+						};
+					}
+					// Ownership and run membership are verified above before opening the optional receipt.
+					const receiptRunIds: string[] = [];
+					if (!signal?.aborted) {
+						try {
+							const receipt = await readArtifactJson(join(asyncDir, "workflow-receipt.json"), signal);
+							if (!signal?.aborted && receipt?.workflowRunId === runId) {
+								for (const entry of Object.values(record(receipt.entries) ?? {})
+									.slice(0, MAX_FILES)
+									.map(record)) {
+									const continuation = record(entry?.continuation)?.runIds;
+									for (const id of [
+										entry?.latestRunId,
+										...(Array.isArray(continuation) ? continuation : []),
+									]) {
+										if (isRunId(id)) receiptRunIds.push(id);
+									}
+								}
+							}
+						} catch {
+							// Status still provides current children if an optional receipt is absent.
+						}
+					}
 					return {
-						agent: typeof step?.agent === "string" ? step.agent : "",
-						startedAt: nonNegative(step?.startedAt),
+						kind: "resolved",
+						asyncDir,
+						runId,
+						childRunIds: childRefs.runIds,
+						childPaths: childRefs.paths,
+						pendingRuns,
+						isWorkflow: true,
+						receiptRunIds,
 					};
-				}),
-			});
-			continue;
-		}
-		// A workflow root coordinates children and has no LLM metadata of its own.
-		expansion.workflowRoots.add(runId);
-		for (const childId of childRefs.runIds) enqueue(asyncDir, runId, childId);
-		// Receipts retain earlier continuation run IDs after status advances to the latest one.
-		try {
-			const receipt = await readArtifactJson(join(asyncDir, "workflow-receipt.json"));
-			if (receipt?.workflowRunId !== runId) continue;
-			for (const entry of Object.values(record(receipt.entries) ?? {})
-				.slice(0, MAX_FILES)
-				.map(record)) {
-				const continuation = record(entry?.continuation)?.runIds;
-				for (const id of [entry?.latestRunId, ...(Array.isArray(continuation) ? continuation : [])]) {
-					if (!isRunId(id)) continue;
+				},
+			);
+			if (signal?.aborted) return undefined;
+			for (const item of projected) {
+				if (!item) continue;
+				if (item.kind === "deferred") {
+					const list = deferredByRunId.get(item.runId);
+					if (list) list.push(item.asyncDir);
+					else deferredByRunId.set(item.runId, [item.asyncDir]);
+					continue;
+				}
+				for (const id of item.childRunIds) expansion.runIds.add(id);
+				expansion.paths.push(...item.childPaths);
+				for (const pendingId of item.pendingRuns) expansion.pendingRuns.add(pendingId);
+				if (!item.isWorkflow) {
+					if (item.historySource) expansion.historySources.push(item.historySource);
+					continue;
+				}
+				// A workflow root coordinates children and has no LLM metadata of its own.
+				expansion.workflowRoots.add(item.runId);
+				for (const childId of item.childRunIds) enqueue(item.asyncDir, item.runId, childId, nextWave);
+				for (const id of item.receiptRunIds ?? []) {
 					expansion.runIds.add(id);
-					enqueue(asyncDir, runId, id);
+					enqueue(item.asyncDir, item.runId, id, nextWave);
 				}
 			}
-		} catch {
-			// Status still provides current children if an optional receipt is absent.
+			// Re-queue any deferred directory whose run ID was introduced by another item in this batch.
+			for (const [deferredRunId, dirs] of deferredByRunId) {
+				if (!expansion.runIds.has(deferredRunId)) continue;
+				deferredByRunId.delete(deferredRunId);
+				for (const dir of dirs) nextWave.push(dir);
+			}
 		}
+		frontier = nextWave;
 	}
 	return expansion;
 }
@@ -359,34 +472,70 @@ export async function readSubagentUsage(options: {
 	const foundRuns = new Set<string>();
 	const runs = new Map<string, { run: SubagentUsageRun; timestamp: number }>();
 	const seenPaths = new Set<string>();
-	for (const candidate of found.candidates) {
-		if (options.signal?.aborted) return snapshot;
+	const resolvedCandidates = await mapConcurrent([...found.candidates], IO_CONCURRENCY, async (candidate) => {
+		if (options.signal?.aborted) return { aborted: true as const };
 		try {
 			const path = await realpath(candidate);
-			if (seenPaths.has(path) || !isReferencedMetadataName(basename(path), expansion.runIds)) continue;
-			seenPaths.add(path);
-			const data = await readArtifactJson(path);
-			const run = parseMetadataRun(path, data, expansion.runIds);
-			if (run === undefined) continue;
-			if (run === "invalid") {
-				snapshot.unavailable++;
-				continue;
-			}
-			// A rewritten metadata file replaces its earlier snapshot.
-			const timestamp = nonNegative(data?.timestamp) ?? 0;
-			const existing = runs.get(run.id);
-			if (!existing || timestamp > existing.timestamp) runs.set(run.id, { run, timestamp });
-			foundRuns.add(run.runId);
+			if (!isReferencedMetadataName(basename(path), expansion.runIds)) return { skipped: true as const };
+			return { path };
 		} catch {
-			snapshot.unavailable++;
+			return { failed: true as const };
 		}
+	});
+	if (options.signal?.aborted) return snapshot;
+	const uniquePaths: string[] = [];
+	for (const item of resolvedCandidates) {
+		if ("failed" in item) {
+			snapshot.unavailable++;
+			continue;
+		}
+		if (!("path" in item) || seenPaths.has(item.path)) continue;
+		seenPaths.add(item.path);
+		uniquePaths.push(item.path);
+	}
+	const [projectedMeta, history] = await Promise.all([
+		mapConcurrent(uniquePaths, IO_CONCURRENCY, async (path) => {
+			if (options.signal?.aborted) return { kind: "aborted" as const };
+			try {
+				const data = await readArtifactJson(path, options.signal);
+				if (options.signal?.aborted) return { kind: "aborted" as const };
+				const run = parseMetadataRun(path, data, expansion.runIds);
+				if (run === undefined) return { kind: "skip" as const };
+				if (run === "invalid") return { kind: "invalid" as const };
+				// Project inside the worker so parsed metadata objects are eligible for GC immediately.
+				return { kind: "run" as const, run, timestamp: nonNegative(data?.timestamp) ?? 0 };
+			} catch {
+				return { kind: "failed" as const };
+			}
+		}),
+		readSubagentCostHistory(expansion.historySources, options.signal),
+	]);
+	if (options.signal?.aborted) return snapshot;
+	for (const entry of projectedMeta) {
+		if (entry.kind === "failed" || entry.kind === "invalid") {
+			snapshot.unavailable++;
+			continue;
+		}
+		if (entry.kind !== "run") continue;
+		// A rewritten metadata file replaces its earlier snapshot.
+		const existing = runs.get(entry.run.id);
+		if (!existing || entry.timestamp > existing.timestamp) {
+			runs.set(entry.run.id, { run: entry.run, timestamp: entry.timestamp });
+		}
+		foundRuns.add(entry.run.runId);
 	}
 	snapshot.runs = [...runs.values()].map(({ run }) => run);
 
-	const history = await readSubagentCostHistory(expansion.historySources, options.signal);
+	const runsByKey = new Map<string, SubagentUsageRun[]>();
+	for (const run of snapshot.runs) {
+		const key = `${run.runId}\0${run.agent}`;
+		const list = runsByKey.get(key);
+		if (list) list.push(run);
+		else runsByKey.set(key, [run]);
+	}
 	let historyUnavailable = history.unavailable;
 	snapshot.costHistory = history.series.filter((series) => {
-		const matches = snapshot.runs.filter((run) => run.runId === series.runId && run.agent === series.agent);
+		const matches = runsByKey.get(`${series.runId}\0${series.agent}`) ?? [];
 		const saved =
 			matches.length === 1
 				? matches[0]
