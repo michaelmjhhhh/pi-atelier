@@ -77,14 +77,6 @@ function parseEventsText(text: string, source: SubagentCostSource): SubagentCost
 	for (let i = 0; i < lines.length; i += 1) {
 		const line = lines[i];
 		if (!line) continue;
-		// Most JSONL lines are large streaming/tool events; skip JSON.parse on well-framed non-message_end lines.
-		if (
-			line.charCodeAt(0) === 123 &&
-			line.charCodeAt(line.length - 1) === 125 &&
-			!line.includes('"message_end"')
-		) {
-			continue;
-		}
 		let event: Record<string, unknown> | undefined;
 		try {
 			event = object(JSON.parse(line));

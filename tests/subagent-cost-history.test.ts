@@ -95,6 +95,13 @@ describe("native child cost history accounting", () => {
 		await writeEvents([event(200, 0.1), event(300, undefined), event(400, 0.3)]);
 		expect((await readSubagentCostHistory([source()])).series[0]?.points.at(-1)?.cost).toBe(0.4);
 	});
+	it("marks malformed brace-delimited lines partial and accepts JSON-escaped event types", async () => {
+		const escaped = JSON.stringify(event(200, 0.15)).replace('"message_end"', '"message\\u005fend"');
+		await writeFile(join(directory, "events.jsonl"), `{broken}\n${escaped}\n`);
+		const result = await readSubagentCostHistory([source()]);
+		expect(result.series[0]?.partial).toBe(true);
+		expect(result.series[0]?.points.at(-1)?.cost).toBe(0.15);
+	});
 	it("bounds reads and honors cancellation", async () => {
 		await writeFile(join(directory, "events.jsonl"), "x".repeat(2 * 1024 * 1024 + 1));
 		expect(await readSubagentCostHistory([source()])).toEqual({ series: [], unavailable: 1 });

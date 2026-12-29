@@ -8,7 +8,6 @@ import {
 	aggregateMetrics,
 	createMetricsAccumulator,
 	finalizeMetrics,
-	type MetricsAccumulator,
 	type UsageMessage,
 } from "./metrics.js";
 import {
@@ -92,15 +91,6 @@ export class AtelierRuntime {
 	#subagentEntries: readonly unknown[] = [];
 	#subagentAbort = new AbortController();
 	#subagentUnsubscribe: (() => void) | undefined;
-	#entryScanCache:
-		| {
-				length: number;
-				firstEntry: unknown;
-				lastEntry: unknown;
-				metrics: MetricsAccumulator;
-				hasSubagentEntries: boolean;
-		  }
-		| undefined;
 	#knownWorkspaceRoot: string | undefined;
 
 	constructor(dependencies: RuntimeDependencies) {
@@ -300,15 +290,9 @@ export class AtelierRuntime {
 	refreshUsage(): void {
 		if (this.#disposed || !this.#enabled) return;
 		const entries = this.#ctx.sessionManager.getEntries();
-		const prev = this.#entryScanCache;
-		const incremental =
-			prev !== undefined &&
-			entries.length >= prev.length &&
-			(prev.length === 0 || (entries[0] === prev.firstEntry && entries[prev.length - 1] === prev.lastEntry));
-		const metricsAcc = incremental ? prev.metrics : createMetricsAccumulator();
-		let hasSubagentEntries = incremental ? prev.hasSubagentEntries : false;
-		const startIndex = incremental ? prev.length : 0;
-		for (let i = startIndex; i < entries.length; i += 1) {
+		const metricsAcc = createMetricsAccumulator();
+		let hasSubagentEntries = false;
+		for (let i = 0; i < entries.length; i += 1) {
 			const entry = entries[i];
 			if (!entry) continue;
 			if (entry.type === "message") {
@@ -330,13 +314,6 @@ export class AtelierRuntime {
 				hasSubagentEntries = true;
 			}
 		}
-		this.#entryScanCache = {
-			length: entries.length,
-			firstEntry: entries[0],
-			lastEntry: entries[entries.length - 1],
-			metrics: metricsAcc,
-			hasSubagentEntries,
-		};
 		const model = this.#ctx.model;
 		const context = this.#ctx.getContextUsage();
 		const subscription = model ? this.#ctx.modelRegistry.isUsingOAuth(model) : false;
@@ -464,7 +441,6 @@ export class AtelierRuntime {
 		this.#subagentRefreshTimer = undefined;
 		this.#subagentUnsubscribe?.();
 		this.#workspacePulseRefresh.dispose();
-		this.#entryScanCache = undefined;
 		this.#knownWorkspaceRoot = undefined;
 		this.#lastWorkspaceData = undefined;
 		this.#state = createInertAtelierState(this.#autoCompact);

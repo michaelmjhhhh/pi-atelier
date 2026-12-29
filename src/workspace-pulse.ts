@@ -184,6 +184,25 @@ function hasGitMarker(cwd: string): boolean {
 	}
 }
 
+/**
+ * Verify `knownRoot` still contains `cwd` without any nearer `.git` marker between them
+ * (for example after `git init` inside a nested working directory).
+ */
+function canReuseKnownRoot(cwd: string, knownRoot: string): boolean {
+	const resolvedCwd = nodePath.resolve(cwd);
+	const resolvedRoot = nodePath.resolve(knownRoot);
+	const rel = nodePath.relative(resolvedRoot, resolvedCwd);
+	if (rel.startsWith("..") || nodePath.isAbsolute(rel)) return false;
+	let current = resolvedCwd;
+	while (current !== resolvedRoot) {
+		if (existsSync(nodePath.join(current, ".git"))) return false;
+		const parent = nodePath.dirname(current);
+		if (parent === current) return false;
+		current = parent;
+	}
+	return true;
+}
+
 function discoveryOutput(output: string): { inside: boolean; root?: string } {
 	const separator = output.indexOf("\n");
 	if (separator < 0) return { inside: false };
@@ -329,7 +348,8 @@ function changedFiles(status: ParsedStatus, numstat: readonly ChangedFile[]): Ch
 }
 
 async function inspectWorkspace(options: InspectWorkspacePulseOptions): Promise<WorkspacePulseInspection> {
-	let root = options.knownRoot;
+	let root =
+		options.knownRoot && canReuseKnownRoot(options.cwd, options.knownRoot) ? options.knownRoot : undefined;
 	let status: ExecResult | undefined;
 
 	if (root) {

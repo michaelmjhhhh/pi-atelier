@@ -524,5 +524,32 @@ describe("inspectWorkspacePulse", () => {
 			inspectWorkspacePulse({ exec: fallbackExec, cwd: "/removed/sub", knownRoot: "/removed" }),
 		).resolves.toEqual({ kind: "not-repo" });
 		expect(fallbackExec).toHaveBeenCalledTimes(2);
+
+		const parentRepo = mkdtempSync(join(tmpdir(), "atelier-nested-git-"));
+		const nested = join(parentRepo, "packages", "nested");
+		mkdirSync(join(parentRepo, ".git"));
+		mkdirSync(join(nested, ".git"), { recursive: true });
+		try {
+			const nestedExec = vi
+				.fn()
+				.mockResolvedValueOnce(result(`true\n${nested}\n`))
+				.mockResolvedValueOnce(result("# branch.oid def\0# branch.head nested-main\0"));
+			await expect(
+				inspectWorkspacePulse({ exec: nestedExec, cwd: nested, knownRoot: parentRepo }),
+			).resolves.toMatchObject({
+				kind: "available",
+				root: nested,
+				relativeCwd: "",
+				branch: "nested-main",
+			});
+			expect(nestedExec).toHaveBeenNthCalledWith(
+				1,
+				"git",
+				["rev-parse", "--is-inside-work-tree", "--show-toplevel"],
+				{ cwd: nested, timeout: 2_000 },
+			);
+		} finally {
+			rmSync(parentRepo, { recursive: true, force: true });
+		}
 	});
 });
